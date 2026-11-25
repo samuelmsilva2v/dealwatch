@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
@@ -61,6 +62,8 @@ def to_incoming(event, edited: bool) -> IncomingMessage:
 
 
 def build_client(secrets: Secrets) -> TelegramClient:
+    # Telethon's SQLite session cannot create its folder (data/ only exists in Docker)
+    os.makedirs(os.path.dirname(os.path.abspath(secrets.tg_session_path)), exist_ok=True)
     return TelegramClient(
         secrets.tg_session_path,
         secrets.tg_api_id,
