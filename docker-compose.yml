@@ -4,7 +4,10 @@ services:
     image: dealwatch:latest
     restart: unless-stopped
     depends_on:
-      - searxng
+      ollama:
+        condition: service_healthy
+      searxng:
+        condition: service_started
     # Non-root; set UID/GID in your shell or .env to match the owner of ./data on the host
     user: "${UID:-1000}:${GID:-1000}"
     env_file:
@@ -14,11 +17,8 @@ services:
       TG_SESSION_PATH: /data/dealwatch
       DB_PATH: /data/dealwatch.db
       CONFIG_PATH: /config/config.yaml
-      # Ollama runs on the host (outside Docker) to use the GPU directly
-      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      OLLAMA_BASE_URL: http://ollama:11434
       SEARXNG_URL: http://searxng:8080
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     volumes:
       - ./data:/data
       - ./config.yaml:/config/config.yaml:ro
@@ -27,6 +27,31 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  ollama:
+    image: ollama/ollama:0.40.16
+    restart: unless-stopped
+    environment:
+      OLLAMA_KEEP_ALIVE: 30m
+    volumes:
+      # Reuse models already downloaded on the host (OLLAMA_MODELS_DIR in .env), else ./ollama
+      - ${OLLAMA_MODELS_DIR:-./ollama}:/root/.ollama/models
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    # Exposed only on this machine, for `uv run dealwatch --try/--live` outside Docker
+    ports:
+      - "127.0.0.1:11434:11434"
+    logging: *logging
 
   searxng:
     # shortcut: floating tag; pin a dated tag from Docker Hub if an update ever breaks the JSON API

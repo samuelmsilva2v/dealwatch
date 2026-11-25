@@ -63,6 +63,26 @@ def build_pipeline(cfg: AppConfig, storage: Storage, resolver, notifier, claude=
     return Pipeline(cfg, storage, resolver, triager, judge, notifier)
 
 
+async def warm_up(cfg: AppConfig) -> None:
+    """Load the model at startup so the first deal does not wait minutes for a cold load."""
+    import httpx
+
+    try:
+        async with httpx.AsyncClient(timeout=cfg.local.timeout_s) as http:
+            await http.post(
+                cfg.local.base_url.rstrip("/") + "/api/generate",
+                json={
+                    "model": cfg.local.triage_model,
+                    "prompt": "",
+                    "keep_alive": cfg.local.keep_alive,
+                    "options": {"num_ctx": cfg.local.num_ctx},  # same ctx as real calls: no reload
+                },
+            )
+        log.info("Modelo carregado na GPU", extra={"fields": {"model": cfg.local.triage_model}})
+    except httpx.HTTPError as e:
+        log.warning("Pré-carga do modelo falhou", extra={"fields": {"error": str(e)}})
+
+
 async def check_ollama(cfg: AppConfig) -> bool:
     """Warn early if the server or models are missing; detect vision. Returns False if unusable.
 
@@ -281,8 +301,8 @@ async def run_service(config_path: str) -> None:
         claude = anthropic.AsyncAnthropic(
             api_key=secrets.anthropic_api_key.get_secret_value(), max_retries=4, timeout=180.0
         )
-    else:
-        await check_ollama(cfg)
+    elif await check_ollama(cfg):
+        warm = asyncio.create_task(warm_up(cfg))  # noqa: F841  (kept referenced while it runs)
     resolver = UrlResolver()
     bot = TelegramBot(
         secrets.bot_token.get_secret_value(), secrets.bot_chat_id, storage, cfg.limits

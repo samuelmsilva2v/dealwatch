@@ -63,15 +63,24 @@ O bot só responde a comandos vindos desse chat id.
 
 ### 3. Modelo local (Ollama)
 
-Com o Ollama instalado e aberto, baixe o modelo (~5 GB, uma vez só):
+O Ollama roda no Docker, junto com o resto, usando a GPU NVIDIA pelo Docker Desktop (WSL2). Não
+precisa instalar nada no Windows além do driver da placa. Baixe o modelo (~5 GB, uma vez só):
 
 ```powershell
-ollama pull qwen3:8b
+docker compose up -d ollama
 ```
 
-O Ollama roda fora do Docker, direto no Windows, para usar a GPU. O container o acessa por
-`host.docker.internal:11434`. Se o serviço logar `Ollama inacessível`, defina a variável de
-ambiente do Windows `OLLAMA_HOST=0.0.0.0` e reinicie o Ollama.
+```powershell
+docker compose exec ollama ollama pull qwen3:8b
+```
+
+Os modelos ficam em `./ollama`. Se você já tem modelos baixados por um Ollama do Windows, aponte
+para a pasta deles no `.env` (ex.: `OLLAMA_MODELS_DIR=D:\ollama\models`) e pule o `pull`. Nesse
+caso, tire o Ollama do Windows da inicialização: dois Ollamas disputam a GPU e a porta 11434.
+
+Ao subir, o serviço já carrega o modelo na GPU e o mantém lá enquanto roda (`keep_alive: -1m`),
+para a primeira oferta não esperar o carregamento (1 a 3 min a frio, lendo do disco do Windows).
+Enquanto o dealwatch estiver ligado, ~6 GB de VRAM ficam ocupados.
 
 Com 8 GB de VRAM, use **um único modelo** para triagem e juiz: dois modelos diferentes ficariam se
 revezando na GPU a cada oferta. Para trocar, mude `triage_model`/`judge_model` (veja "Qual modelo
@@ -123,9 +132,17 @@ docker compose logs -f
 ```
 
 Nos logs (JSON, um por linha) devem aparecer `Conectado ao grupo` para cada grupo e depois
-`Escutando mensagens`. Os containers (dealwatch e SearXNG) reiniciam sozinhos
-(`restart: unless-stopped`). Para rodar 24h, o PC precisa ficar ligado e sem suspender, com o
-Docker Desktop e o Ollama iniciando com o Windows.
+`Escutando mensagens` e, um ou dois minutos depois, `Modelo carregado na GPU`. Os containers
+(dealwatch, Ollama e SearXNG) reiniciam sozinhos se caírem (`restart: unless-stopped`).
+
+Para desligar tudo e liberar a GPU:
+
+```powershell
+docker compose stop
+```
+
+Um container parado com `stop` não volta sozinho; `docker compose up -d` liga de novo. Para rodar
+24h, deixe ligado e configure o Docker Desktop para abrir com o Windows e o PC para não suspender.
 
 ## Testar sem modelo nem rede (`--dry-run`)
 

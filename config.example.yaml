@@ -15,7 +15,7 @@ local:
   recheck_max_tokens: 6144    # reconferência de um descarte, pensando
   judge_max_tokens: 6144
   num_ctx: 8192
-  keep_alive: 30m             # tempo que o modelo fica carregado na GPU após a última oferta
+  keep_alive: -1m             # modelo fica na GPU enquanto o serviço roda (ex.: 30m libera após 30 min sem ofertas)
   timeout_s: 300
 
 # Grupos/canais a monitorar: @username, link t.me/username ou id numérico (-100...).

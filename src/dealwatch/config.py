@@ -47,7 +47,7 @@ class LocalLLM(BaseModel):
     vision: bool = True  # set at startup from the model's capabilities (see check_ollama)
     judge_think: bool | None = True
     num_ctx: int = 8192
-    keep_alive: str = "30m"
+    keep_alive: str = "-1m"  # negative = keep loaded while the service runs
     timeout_s: float = 300
     searxng_url: str = "http://localhost:8888"
 
