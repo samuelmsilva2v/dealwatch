@@ -145,3 +145,23 @@ def test_live_check_rules():
     assert not ok("profile", {"stage": "judge", "notified": True, "watch": "TV"}, watch="TV")
     assert ok("profile", {"stage": "judge", "notified": True}, image=True)  # price only in photo
     assert not ok("error", {"stage": "judge", "notified": False})
+
+
+async def test_affiliate_showcase_link_is_not_used():
+    # meli.la links of different products all land on the same /social/<affiliate> page
+    pipe, claude, _ = make_pipeline()
+
+    class Showcase:
+        async def resolve(self, url):
+            return "https://mercadolivre.com.br/social/canal?forceInApp=true"
+
+    pipe.resolver = Showcase()
+    fx = fixture("tv_texto_otima")
+    claude.next = {"triage": {**fx["mock_triage"], "url": None}, "judge": fx["mock_judge"]}
+    first = IncomingMessage("c", 1, fx["text"], urls=["https://meli.la/AAA"])
+    other = IncomingMessage(
+        "c", 2, fx["text"].replace("OLED", "QLED"), urls=["https://meli.la/BBB"]
+    )
+    assert (await pipe.process(first)).notified
+    assert (await pipe.process(other)).stage != "duplicate"  # same showcase, same price
+    assert 'href="https://meli.la/AAA"' in pipe.notifier.sent[0]

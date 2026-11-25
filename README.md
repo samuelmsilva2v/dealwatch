@@ -249,6 +249,9 @@ Para rodar fora do Docker: `uv run --env-file .env dealwatch login` e `uv run --
 - **Redirecionamento no mesmo site para:** encurtadores levam a outro domínio. Um redirecionamento
   dentro do mesmo site costuma ser tela anti-robô ou login (o Mercado Livre manda para
   `account-verification`), então o link fica no último endereço antes dela.
+- **Links `meli.la` de afiliado:** todos levam à mesma vitrine do canal
+  (`mercadolivre.com.br/social/<afiliado>`), e o produto só aparece num `ref` criptografado.
+  Nesses casos, o aviso usa o link original do post e o dedupe usa o texto, não o endereço.
 - **Limites valem também no local:** não há custo em dinheiro, mas eles protegem a GPU contra rajadas.
 - **SearXNG** sem limiter (só acessível desta máquina, porta 8888 em 127.0.0.1) e com JSON ligado
   em `searxng/settings.yml`.

@@ -139,3 +139,11 @@ def test_login_prompt_rejects_bot_token(monkeypatch, capsys):
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
     assert ask_phone() == "+5521999999999"
     assert "token de bot" in capsys.readouterr().out
+
+
+def test_mercadolivre_showcase_is_a_landing_page():
+    from dealwatch.dedupe import is_landing_page
+
+    assert is_landing_page("https://mercadolivre.com.br/social/technatela?forceInApp=true")
+    assert not is_landing_page("https://www.mercadolivre.com.br/tenis-nike/p/MLB123")
+    assert not is_landing_page(None)

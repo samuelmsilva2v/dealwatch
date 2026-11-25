@@ -6,7 +6,7 @@ import logging
 from dataclasses import dataclass
 
 from dealwatch.config import AppConfig
-from dealwatch.dedupe import UrlResolver, dedupe_key
+from dealwatch.dedupe import UrlResolver, dedupe_key, is_landing_page
 from dealwatch.filters import Prefilter, extract_price
 from dealwatch.judge import Judge, over_limit, should_notify
 from dealwatch.listener import IncomingMessage
@@ -80,7 +80,10 @@ class Pipeline:
 
             url = await self.resolver.resolve(msg.urls[0]) if msg.urls else None
             price_hint = extract_price(msg.text)
-            key = dedupe_key(url, msg.text)
+            landing = is_landing_page(url)
+            key = dedupe_key(None if landing else url, msg.text)
+            if landing:
+                url = msg.urls[0]  # the post's own short link still opens the product
             # check+mark run with no await in between, so concurrent reposts can't both pass
             if self.storage.is_duplicate(key, price_hint, self.cfg.limits.dedupe_hours):
                 return done(Outcome("duplicate", "skipped", "repetida nas últimas horas"))

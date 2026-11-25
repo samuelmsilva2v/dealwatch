@@ -115,6 +115,15 @@ def normalize_text(text: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
 
 
+def is_landing_page(url: str | None) -> bool:
+    """Affiliate showcase that is the same for every product (Mercado Livre meli.la links land on
+    /social/<affiliate>; the product is only in an encrypted ref): useless as link or dedupe key."""
+    if not url:
+        return False
+    parts = urlsplit(url)
+    return "mercadolivre." in (parts.hostname or "") and parts.path.startswith("/social/")
+
+
 def dedupe_key(url: str | None, text: str) -> str:
     basis = f"url:{url}" if url else f"text:{normalize_text(text)}"
     return hashlib.sha256(basis.encode()).hexdigest()
