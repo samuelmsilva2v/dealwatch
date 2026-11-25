@@ -1,8 +1,8 @@
-# Minimal SearXNG config for tvdeals: private instance, JSON API enabled.
+# Minimal SearXNG config for dealwatch: private instance, JSON API enabled.
 use_default_settings: true
 
 general:
-  instance_name: tvdeals-search
+  instance_name: dealwatch-search
 
 server:
   # Overridden by the SEARXNG_SECRET environment variable (set it in .env)

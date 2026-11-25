@@ -1,4 +1,4 @@
-"""Entry point: `tvdeals run`, `tvdeals login`, `tvdeals --dry-run fixtures/messages.json`."""
+"""Entry point: `dealwatch run`, `dealwatch login`, `dealwatch --dry-run fixtures/messages.json`."""
 
 from __future__ import annotations
 
@@ -10,15 +10,15 @@ import os
 import sys
 from datetime import UTC, datetime
 
-from tvdeals.config import AppConfig, load_config, load_secrets
-from tvdeals.dedupe import UrlResolver
-from tvdeals.filters import extract_urls
-from tvdeals.judge import Judge
-from tvdeals.listener import IncomingMessage
-from tvdeals.storage import Storage
-from tvdeals.triage import Triager
+from dealwatch.config import AppConfig, load_config, load_secrets
+from dealwatch.dedupe import UrlResolver
+from dealwatch.filters import extract_urls
+from dealwatch.judge import Judge
+from dealwatch.listener import IncomingMessage
+from dealwatch.storage import Storage
+from dealwatch.triage import Triager
 
-log = logging.getLogger("tvdeals")
+log = logging.getLogger("dealwatch")
 
 
 class JsonFormatter(logging.Formatter):
@@ -47,18 +47,18 @@ def setup_logging(level: str) -> None:
 
 def build_pipeline(cfg: AppConfig, storage: Storage, resolver, notifier, claude=None, http=None):
     """claude: Anthropic client (provider anthropic). http: httpx client for Ollama/SearXNG."""
-    from tvdeals.pipeline import Pipeline
+    from dealwatch.pipeline import Pipeline
 
     if cfg.provider == "local":
-        from tvdeals.local import LocalJudge, LocalTriager, OllamaClient, SearxClient
+        from dealwatch.local import LocalJudge, LocalTriager, OllamaClient, SearxClient
 
         ollama = OllamaClient(cfg.local, storage, http)
         searx = SearxClient(cfg.local.searxng_url, http)
         triager = LocalTriager(ollama, cfg.local)
-        judge = LocalJudge(ollama, searx, cfg.local, cfg.tv_profile)
+        judge = LocalJudge(ollama, searx, cfg.local)
     else:
         triager = Triager(claude, cfg.models.triage, storage)
-        judge = Judge(claude, cfg.models.judge, storage, cfg.tv_profile)
+        judge = Judge(claude, cfg.models.judge, storage)
     return Pipeline(cfg, storage, resolver, triager, judge, notifier)
 
 
@@ -84,8 +84,8 @@ async def dry_run(path: str, provider: str | None = None) -> int:
     """Runs fixtures through the real pipeline with a mocked model, no Telegram, no network."""
     import httpx
 
-    from tvdeals.fakes import FakeAnthropic, FakeLocal
-    from tvdeals.notifier import ConsoleNotifier
+    from dealwatch.fakes import FakeAnthropic, FakeLocal
+    from dealwatch.notifier import ConsoleNotifier
 
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
@@ -127,13 +127,14 @@ async def dry_run(path: str, provider: str | None = None) -> int:
         paid = len(claude.requests) - before
         exp = fx["expect"]
         ok = out.stage == exp["stage"] and out.notified == exp.get("notified", False)
-        if "decision" in exp:
-            ok = ok and out.decision == exp["decision"]
+        for field in ("decision", "watch"):
+            if field in exp:
+                ok = ok and getattr(out, field) == exp[field]
         failures += not ok
         print(
-            f"{'OK ' if ok else 'ERR'} {fx['id']:<28} stage={out.stage:<9} "
-            f"decision={out.decision:<11} aviso={'sim' if out.notified else 'não'} "
-            f"chamadas_modelo={paid}  {out.reason}"
+            f"{'OK ' if ok else 'ERR'} {fx['id']:<31} stage={out.stage:<9} "
+            f"decision={out.decision:<9} interesse={out.watch or '-':<13} "
+            f"aviso={'sim' if out.notified else 'não'} chamadas_modelo={paid}  {out.reason}"
         )
         if not ok:
             print(f"    esperado: {exp}")
@@ -148,13 +149,13 @@ async def dry_run(path: str, provider: str | None = None) -> int:
 async def run_service(config_path: str) -> None:
     import anthropic
 
-    from tvdeals.listener import build_client, listen
-    from tvdeals.notifier import TelegramBot
+    from dealwatch.listener import build_client, listen
+    from dealwatch.notifier import TelegramBot
 
     cfg = load_config(config_path)
     setup_logging(cfg.log_level)
     secrets = load_secrets()
-    storage = Storage(os.environ.get("DB_PATH", "data/tvdeals.db"))
+    storage = Storage(os.environ.get("DB_PATH", "data/dealwatch.db"))
     claude = None
     if cfg.provider == "anthropic":
         if secrets.anthropic_api_key is None:
@@ -171,7 +172,14 @@ async def run_service(config_path: str) -> None:
     pipeline = build_pipeline(cfg, storage, resolver, bot, claude=claude)
     client = build_client(secrets)
     log.info(
-        "Iniciando tvdeals", extra={"fields": {"groups": len(cfg.groups), "provider": cfg.provider}}
+        "Iniciando dealwatch",
+        extra={
+            "fields": {
+                "groups": len(cfg.groups),
+                "watches": len(cfg.watches),
+                "provider": cfg.provider,
+            }
+        },
     )
     try:
         commands = asyncio.create_task(bot.poll_commands())
@@ -185,7 +193,7 @@ async def run_service(config_path: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="tvdeals", description="Monitor de promoções de TV")
+    parser = argparse.ArgumentParser(prog="dealwatch", description="Monitor de promoções de TV")
     parser.add_argument("command", nargs="?", choices=["run", "login"], default="run")
     parser.add_argument("--config", default=os.environ.get("CONFIG_PATH", "config.yaml"))
     parser.add_argument("--dry-run", metavar="FIXTURES_JSON", help="processa fixtures localmente")
@@ -199,7 +207,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.dry_run:
         sys.exit(asyncio.run(dry_run(args.dry_run, args.provider)))
     if args.command == "login":
-        from tvdeals.listener import login
+        from dealwatch.listener import login
 
         asyncio.run(login(load_secrets()))
         return

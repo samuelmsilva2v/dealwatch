@@ -1,18 +1,18 @@
-"""Per-message pipeline: prefilter -> dedupe -> triage -> profile -> limits -> judge -> notify."""
+"""Per-message pipeline: prefilter, dedupe, triage+match, rules, limits, judge, notify."""
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
 
-from tvdeals.config import AppConfig
-from tvdeals.dedupe import UrlResolver, dedupe_key
-from tvdeals.filters import compile_keywords, extract_price, prefilter
-from tvdeals.judge import Judge, over_limit, should_notify
-from tvdeals.listener import IncomingMessage
-from tvdeals.notifier import format_deal
-from tvdeals.storage import Storage
-from tvdeals.triage import Triager, profile_matches
+from dealwatch.config import AppConfig
+from dealwatch.dedupe import UrlResolver, dedupe_key
+from dealwatch.filters import Prefilter, extract_price
+from dealwatch.judge import Judge, over_limit, should_notify
+from dealwatch.listener import IncomingMessage
+from dealwatch.notifier import format_deal
+from dealwatch.storage import Storage
+from dealwatch.triage import Triager, profile_matches
 
 log = logging.getLogger(__name__)
 
@@ -23,6 +23,7 @@ class Outcome:
     decision: str
     reason: str = ""
     notified: bool = False
+    watch: str | None = None
 
 
 class Pipeline:
@@ -41,7 +42,7 @@ class Pipeline:
         self.triager = triager
         self.judge = judge
         self.notifier = notifier
-        self.keywords = compile_keywords(cfg.keywords)
+        self.prefilter = Prefilter(cfg.watches)
 
     async def process(self, msg: IncomingMessage) -> Outcome:
         """Never raises: one bad message must not take the service down."""
@@ -65,6 +66,7 @@ class Pipeline:
             log.info(
                 "Mensagem processada",
                 extra={"fields": {**ctx, "stage": outcome.stage, "decision": outcome.decision,
+                                  "watch": outcome.watch,
                                   "reason": outcome.reason, "notified": outcome.notified}},
             )  # fmt: skip
             return outcome
@@ -72,7 +74,8 @@ class Pipeline:
         try:
             if self.storage.is_paused():
                 return done(Outcome("paused", "skipped", "serviço pausado"), text=msg.text[:300])
-            if not prefilter(msg.text, self.keywords):
+            candidates = self.prefilter.candidates(msg.text)
+            if not candidates:
                 return done(Outcome("prefilter", "discarded", "sem palavra-chave"), msg.text[:300])
 
             url = await self.resolver.resolve(msg.urls[0]) if msg.urls else None
@@ -84,23 +87,27 @@ class Pipeline:
             self.storage.mark_seen(key, price_hint)
 
             image = await msg.load_image() if msg.has_image and msg.load_image else None
-            triage = await self.triager.run(msg.text, url, image)
-            if not triage.is_tv_deal:
-                return done(Outcome("triage", "not_tv_deal", "não é oferta de TV"))
-            ok, why = profile_matches(triage, self.cfg.tv_profile)
+            triage = await self.triager.run(msg.text, url, image, candidates)
+            if not triage.is_deal:
+                return done(Outcome("triage", "not_deal", "não é uma oferta"))
+            watch = self.cfg.watch(triage.watch)
+            if watch is None:
+                return done(Outcome("triage", "no_match", "não corresponde a nenhum interesse"))
+            ok, why = profile_matches(triage, watch)
             if not ok:
-                return done(Outcome("profile", "mismatch", why))
+                return done(Outcome("profile", "mismatch", why, watch=watch.name))
             if limit := over_limit(self.storage, self.cfg.limits):
                 self.storage.forget(key)  # let a later repost try again when budget frees up
-                return done(Outcome("limit", "skipped", limit))
+                return done(Outcome("limit", "skipped", limit, watch=watch.name))
 
-            verdict = await self.judge.run(triage, msg.text)
+            verdict = await self.judge.run(triage, msg.text, watch)
             notify = should_notify(verdict, self.cfg.limits)
             if notify:
-                await self.notifier.send(format_deal(triage, verdict))
+                await self.notifier.send(format_deal(triage, verdict, watch))
             reason = "; ".join(verdict.reasons[:2]) + f" (confiança {verdict.confidence:.2f})"
             return done(
-                Outcome("judge", verdict.verdict, reason, notify), judge=verdict.model_dump()
+                Outcome("judge", verdict.verdict, reason, notify, watch=watch.name),
+                judge=verdict.model_dump(),
             )
         except Exception as e:
             log.exception("Erro ao processar mensagem", extra={"fields": ctx})

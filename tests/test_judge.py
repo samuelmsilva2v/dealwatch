@@ -2,10 +2,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from tvdeals.config import Limits, TvProfile
-from tvdeals.judge import Judge, JudgeError, Verdict, find_verdict, over_limit, should_notify
-from tvdeals.storage import Storage
-from tvdeals.triage import TriageResult
+from dealwatch.config import Limits, Watch
+from dealwatch.judge import Judge, JudgeError, Verdict, find_verdict, over_limit, should_notify
+from dealwatch.storage import Storage
+from dealwatch.triage import TriageResult
 
 VERDICT = {
     "verdict": "great", "confidence": 0.8, "reasons": ["menor preço em 90 dias"],
@@ -44,19 +44,21 @@ def judge_with(responses):
     fake = FakeBeta(responses)
     client = SimpleNamespace(beta=SimpleNamespace(messages=fake))
     st = Storage()
-    return Judge(client, "claude-sonnet-5-5", st, TvProfile()), fake, st
+    return Judge(client, "claude-sonnet-5-5", st), fake, st
 
 
-TRI = TriageResult(is_tv_deal=True, model="OLED55C4", price_brl=4299.0)
+TRI = TriageResult(is_deal=True, watch="TV", model="OLED55C4", price_brl=4299.0)
+WATCH = Watch(name="TV", description="Smart TV OLED", keywords=["tv"], requirements=["HDMI 2.1"])
 
 
 async def test_judge_returns_verdict_and_logs_cost():
     j, fake, st = judge_with([resp([text("ok"), tool(VERDICT)], "tool_use")])
-    v = await j.run(TRI, "post")
+    v = await j.run(TRI, "post", WATCH)
     assert v.verdict == "great"
     call = fake.calls[0]
     assert call["tools"][0]["type"] == "web_search_20260209" and call["fallbacks"] == "default"
-    assert "<untrusted_message>" in call["messages"][0]["content"]
+    prompt = call["messages"][0]["content"]
+    assert "<untrusted_message>" in prompt and "HDMI 2.1" in prompt  # watch goes to the judge
     assert st.judge_calls_today() == 1
     # 5000*2 + 800*10 per M + 3 searches * $0.01
     assert st.day_counters()["cost_usd"] == pytest.approx(0.018 + 0.03)
@@ -70,7 +72,7 @@ async def test_judge_resumes_pause_turn_then_nudges():
             resp([tool(VERDICT)], "tool_use"),
         ]
     )
-    assert (await j.run(TRI, "post")).confidence == 0.8
+    assert (await j.run(TRI, "post", WATCH)).confidence == 0.8
     assert fake.calls[2]["messages"][-1]["content"].startswith("Call submit_verdict")
     assert st.judge_calls_today() == 1  # continuations don't count against the limit
 
@@ -78,10 +80,10 @@ async def test_judge_resumes_pause_turn_then_nudges():
 async def test_judge_errors():
     j, _, _ = judge_with([resp([], "refusal")])
     with pytest.raises(JudgeError):
-        await j.run(TRI, "post")
+        await j.run(TRI, "post", WATCH)
     j, _, _ = judge_with([resp([text("a")], "end_turn"), resp([text("b")], "end_turn")])
     with pytest.raises(JudgeError):
-        await j.run(TRI, "post")
+        await j.run(TRI, "post", WATCH)
 
 
 def test_find_verdict_validates():

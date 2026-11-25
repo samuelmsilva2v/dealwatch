@@ -20,29 +20,34 @@ local:
 groups:
   - "@TODO_canal_de_promocoes"
 
-tv_profile:
-  sizes_inches: [55, 65]          # TODO: tamanhos aceitos (vazio = qualquer)
-  panel_types: [OLED, QLED]       # TODO: tipos de painel aceitos (vazio = qualquer)
-  brands_allow: []                # TODO: se preenchido, só essas marcas
-  brands_block: []                # TODO: marcas que nunca quero
-  max_price_brl: 5000             # TODO: teto em reais
-  must_have: [HDMI 2.1, 120Hz]    # TODO: requisitos verificados pelo juiz
-  notes: ""                       # TODO: observações livres para o juiz
+# O que você quer comprar. Cada mensagem passa pelo pré-filtro de palavras-chave (grátis);
+# só as que batem com algum interesse vão para o modelo, que escolhe o interesse certo.
+#
+#   name           nome curto, aparece no aviso (único)
+#   description    o que conta como "é isso" (o modelo lê)
+#   keywords       pré-filtro local, sem acento/maiúsculas; obrigatório
+#   requirements   requisitos; a triagem descarta o que claramente não atende e o juiz
+#                  pesquisa o que a oferta não diz
+#   brands_allow   se preenchido, só essas marcas
+#   brands_block   marcas que nunca quer
+#   min_price_brl  abaixo disso é acessório/peça (ex.: "suporte para TV")
+#   max_price_brl  teto
+#   notes          qualquer observação para o juiz
+watches:
+  - name: TV OLED/QLED                       # TODO: exemplo
+    description: Smart TV OLED ou QLED para a sala
+    keywords: [tv, smart tv, televisor, televisao, polegadas, oled, qled]
+    requirements: [55 a 65 polegadas, painel OLED ou QLED, HDMI 2.1, 120Hz]
+    brands_block: []
+    min_price_brl: 1000
+    max_price_brl: 5000
+    notes: ""
 
-# Pré-filtro local (sem custo). Comparação sem acento e sem maiúsculas.
-keywords:
-  - tv
-  - smart tv
-  - televisor
-  - televisao
-  - polegadas
-  - oled
-  - qled
-  - neo qled
-  - mini led
-  - 4k
-  - 8k
-  - uhd
+  - name: Fone com ANC                       # TODO: exemplo
+    description: Fone de ouvido bluetooth com cancelamento de ruído ativo
+    keywords: [fone, headphone, headset, earbuds, airpods, cancelamento de ruido, anc]
+    requirements: [cancelamento de ruído ativo]
+    max_price_brl: 1500
 
 # Só para provider: anthropic
 models:

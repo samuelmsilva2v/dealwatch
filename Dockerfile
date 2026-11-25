@@ -18,11 +18,11 @@ COPY fixtures ./fixtures
 RUN uv sync --frozen --no-dev
 
 ENV PATH=/app/.venv/bin:$PATH \
-    TG_SESSION_PATH=/data/tvdeals \
-    DB_PATH=/data/tvdeals.db \
+    TG_SESSION_PATH=/data/dealwatch \
+    DB_PATH=/data/dealwatch.db \
     CONFIG_PATH=/config/config.yaml \
     TZ=America/Sao_Paulo
 
 VOLUME ["/data"]
-ENTRYPOINT ["tvdeals"]
+ENTRYPOINT ["dealwatch"]
 CMD ["run"]

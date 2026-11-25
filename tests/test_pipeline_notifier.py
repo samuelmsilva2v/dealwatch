@@ -3,15 +3,15 @@ from pathlib import Path
 
 import pytest
 
-from tvdeals.config import AppConfig, Limits
-from tvdeals.dedupe import UrlResolver
-from tvdeals.fakes import FakeAnthropic
-from tvdeals.judge import Verdict
-from tvdeals.listener import IncomingMessage
-from tvdeals.main import build_pipeline, dry_run
-from tvdeals.notifier import ConsoleNotifier, brl, command_reply, format_deal
-from tvdeals.storage import Storage
-from tvdeals.triage import TriageResult
+from dealwatch.config import AppConfig, Limits, Watch
+from dealwatch.dedupe import UrlResolver
+from dealwatch.fakes import FakeAnthropic
+from dealwatch.judge import Verdict
+from dealwatch.listener import IncomingMessage
+from dealwatch.main import build_pipeline, dry_run
+from dealwatch.notifier import ConsoleNotifier, brl, command_reply, format_deal
+from dealwatch.storage import Storage
+from dealwatch.triage import TriageResult
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "messages.json"
 DATA = json.loads(FIXTURES.read_text(encoding="utf-8"))
@@ -20,7 +20,8 @@ DATA = json.loads(FIXTURES.read_text(encoding="utf-8"))
 @pytest.mark.parametrize("provider", ["local", "anthropic"])
 async def test_dry_run_fixtures_match_expectations(capsys, provider):
     assert await dry_run(str(FIXTURES), provider) == 0
-    assert "13/13 conforme esperado" in capsys.readouterr().out
+    n = len(DATA["messages"])
+    assert f"{n}/{n} conforme esperado" in capsys.readouterr().out
 
 
 def make_pipeline():
@@ -41,7 +42,7 @@ def fixture(fid):
 
 async def test_image_is_sent_to_triage():
     pipe, claude, _ = make_pipeline()
-    fx = fixture("so_imagem_com_legenda")
+    fx = fixture("tv_so_imagem_com_legenda")
     claude.next = {"triage": fx["mock_triage"], "judge": fx["mock_judge"]}
 
     async def load():
@@ -55,7 +56,7 @@ async def test_image_is_sent_to_triage():
 
 async def test_pipeline_survives_errors_and_allows_retry():
     pipe, claude, storage = make_pipeline()
-    fx = fixture("texto_oled_otima")
+    fx = fixture("tv_texto_otima")
     msg = IncomingMessage("c", 1, fx["text"], urls=["https://amazon.com.br/dp/B0CYZ5QK1M"])
     claude.next = {}  # triage will raise
     out = await pipe.process(msg)
@@ -77,23 +78,35 @@ async def test_paused_makes_no_calls():
 async def test_limit_blocks_judge():
     pipe, claude, storage = make_pipeline()
     pipe.cfg.limits.judge_per_hour = 0
-    fx = fixture("preco_de_mercado")
+    fx = fixture("tv_preco_de_mercado")
     claude.next = {"triage": fx["mock_triage"]}  # judge must not be called
     out = await pipe.process(IncomingMessage("c", 1, fx["text"]))
-    assert out.stage == "limit"
+    assert out.stage == "limit" and out.watch == "TV OLED/QLED"
+
+
+async def test_triage_only_sees_candidate_watches():
+    pipe, claude, _ = make_pipeline()
+    fx = fixture("fone_anc_boa")
+    claude.next = {"triage": fx["mock_triage"], "judge": fx["mock_judge"]}
+    await pipe.process(IncomingMessage("c", 1, fx["text"]))
+    req = claude.requests[0][1]
+    assert req["output_config"]["format"]["schema"]["properties"]["watch"]["anyOf"][0]["enum"] == [
+        "Fone com ANC"
+    ]
 
 
 def test_format_deal_escapes_untrusted_fields():
     t = TriageResult(
-        is_tv_deal=True, brand="<b>LG</b>", model="C4", size_inches=55, price_brl=4299.9,
-        store="Loja & Cia", url='https://x.com/?a=1&b="2"',
+        is_deal=True, product="<b>TV LG</b>", model="C4", price_brl=4299.9,
+        specs=["55 <polegadas>"], store="Loja & Cia", url='https://x.com/?a=1&b="2"',
     )  # fmt: skip
     v = Verdict(
         verdict="good", confidence=0.7, reasons=["<script>"], reference_price_brl=5000,
         savings_pct=14, caveats=[],
     )  # fmt: skip
-    msg = format_deal(t, v)
-    assert "&lt;b&gt;LG" in msg and "&lt;script&gt;" in msg and "Loja &amp; Cia" in msg
+    msg = format_deal(t, v, Watch(name="TV & cia", keywords=["tv"]))
+    assert "&lt;b&gt;TV LG" in msg and "&lt;script&gt;" in msg and "Loja &amp; Cia" in msg
+    assert "55 &lt;polegadas&gt;" in msg and "TV &amp; cia" in msg
     assert "R$ 4.299,90" in msg and "14% abaixo" in msg
     assert 'href="https://x.com/?a=1&amp;b=&quot;2&quot;"' in msg
 

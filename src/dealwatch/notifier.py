@@ -10,31 +10,28 @@ from html import escape
 
 import httpx
 
-from tvdeals.config import Limits
-from tvdeals.judge import Verdict
-from tvdeals.storage import Storage, _tz
-from tvdeals.triage import TriageResult
+from dealwatch.config import Limits, Watch
+from dealwatch.judge import Verdict
+from dealwatch.storage import Storage, _tz
+from dealwatch.triage import TriageResult, brl
 
 log = logging.getLogger(__name__)
 
 VERDICT_LABEL = {"great": "🔥 Ótima", "good": "✅ Boa", "ok": "😐 Ok", "bad": "❌ Ruim"}
 
 
-def brl(value: float | None) -> str:
-    if value is None:
-        return "?"
-    return "R$ " + f"{value:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-
-
-def format_deal(t: TriageResult, v: Verdict) -> str:
+def format_deal(t: TriageResult, v: Verdict, watch: Watch) -> str:
     e = escape
-    title = " ".join(x for x in (t.brand, t.model) if x) or "TV"
-    size = f' {t.size_inches}"' if t.size_inches else ""
+    title = t.product or " ".join(x for x in (t.brand, t.model) if x) or watch.name
+    model = f" ({e(t.model)})" if t.model and t.model not in title else ""
     lines = [
-        f"<b>{VERDICT_LABEL[v.verdict]} promoção de TV</b> (confiança {v.confidence:.0%})",
-        f"📺 {e(title)}{size} {e(t.panel_type or '')}".rstrip(),
-        f"💰 <b>{brl(t.price_brl)}</b> em {e(t.store or 'loja não informada')}",
+        f"<b>{VERDICT_LABEL[v.verdict]} promoção</b> · {e(watch.name)} "
+        f"(confiança {v.confidence:.0%})",
+        f"🛍️ {e(title)}{model}",
     ]
+    if t.specs:
+        lines.append("📋 " + e(" · ".join(t.specs[:6])))
+    lines.append(f"💰 <b>{brl(t.price_brl)}</b> em {e(t.store or 'loja não informada')}")
     if v.reference_price_brl:
         saving = f" ({v.savings_pct:.0f}% abaixo)" if v.savings_pct is not None else ""
         lines.append(f"📉 Referência: {brl(v.reference_price_brl)}{saving}")
@@ -62,9 +59,10 @@ def format_status(storage: Storage, limits: Limits) -> str:
             f"Mensagens vistas: {sum(s.values())}",
             f"Descartadas no pré-filtro: {s.get('prefilter', 0)}",
             f"Repetidas: {s.get('duplicate', 0)}",
-            f"Triadas (Haiku): {c['calls'].get('triage', {}).get('count', 0)}",
-            f"Fora do perfil / não é TV: {s.get('profile', 0)} / {s.get('triage', 0)}",
-            f"Julgadas (Sonnet): {judge_day}/{limits.judge_per_day} hoje, "
+            f"Triadas: {c['calls'].get('triage', {}).get('count', 0)}",
+            f"Sem interesse correspondente: {s.get('triage', 0)}",
+            f"Fora das regras (preço, marca, requisitos): {s.get('profile', 0)}",
+            f"Julgadas: {judge_day}/{limits.judge_per_day} hoje, "
             f"{judge_hour}/{limits.judge_per_hour} na última hora",
             f"Barradas por limite: {s.get('limit', 0)}",
             f"Avisos enviados: {c['notified']}",
@@ -83,7 +81,10 @@ def format_last(storage: Storage) -> str:
     for r in rows:
         when = datetime.fromtimestamp(r["ts"], _tz()).strftime("%d/%m %H:%M")
         tri = json.loads(r["triage_json"]) if r["triage_json"] else {}
-        name = " ".join(x for x in (tri.get("brand"), tri.get("model")) if x) or r["text"][:40]
+        name = tri.get("product") or " ".join(x for x in (tri.get("brand"), tri.get("model")) if x)
+        name = name or r["text"][:40]
+        if tri.get("watch"):
+            name = f"[{tri['watch']}] {name}"
         price = brl(tri.get("price_brl")) if tri else ""
         bell = " 🔔" if r["notified"] else ""
         out.append(

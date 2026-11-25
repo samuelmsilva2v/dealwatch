@@ -1,7 +1,24 @@
-# tvdeals
+# dealwatch
 
-Monitora grupos e canais de promoções no Telegram, usa uma IA para decidir se cada oferta é uma
-boa promoção de TV para o seu perfil e avisa por um bot do Telegram **só quando vale a pena**.
+Monitora grupos e canais de promoções no Telegram, filtra as ofertas pelo que **você** quer
+comprar (TV, fone, notebook, fralda, o que configurar), usa uma IA para decidir se o preço é
+realmente bom e avisa por um bot do Telegram **só quando vale a pena**.
+
+Você descreve os interesses no `config.yaml`:
+
+```yaml
+watches:
+  - name: TV OLED/QLED
+    description: Smart TV OLED ou QLED para a sala
+    keywords: [tv, smart tv, polegadas, oled, qled]
+    requirements: [55 a 65 polegadas, HDMI 2.1, 120Hz]
+    min_price_brl: 1000      # abaixo disso é acessório
+    max_price_brl: 5000
+  - name: Fone com ANC
+    description: Fone bluetooth com cancelamento de ruído ativo
+    keywords: [fone, headphone, earbuds, cancelamento de ruido]
+    max_price_brl: 1500
+```
 
 Dois backends, escolhidos por `provider` no `config.yaml`:
 
@@ -14,10 +31,10 @@ Dois backends, escolhidos por `provider` no `config.yaml`:
 
 ```
 mensagem nova/editada
-  → pré-filtro local (palavras-chave, sem custo)
+  → pré-filtro local: palavras-chave de cada interesse (sem custo)
   → dedupe (link normalizado + preço, 48h)
-  → triagem: o modelo extrai os dados em JSON (texto ou imagem)
-  → perfil: regras em código (tamanho, marca, painel, teto)
+  → triagem: o modelo extrai os dados em JSON (texto ou imagem) e escolhe o interesse
+  → regras em código: faixa de preço, marcas, requisitos violados
   → limites (judge/hora e judge/dia)
   → julgamento: o modelo compara com preços de lojas brasileiras achados na busca
   → aviso no bot se verdict ∈ {good, great} e confiança ≥ 0,6
@@ -71,18 +88,26 @@ copy config.example.yaml config.yaml
 ```
 
 Preencha o `.env` (TG_API_ID, TG_API_HASH, BOT_TOKEN, BOT_CHAT_ID e um `SEARXNG_SECRET`
-aleatório) e edite o
-`config.yaml`: grupos, **seu perfil de TV** (tudo que está marcado com `TODO`), palavras-chave e
-limites. Os grupos aceitam `@username`, `https://t.me/username` ou o id numérico (`-100...`);
+aleatório) e edite o `config.yaml`: grupos, **seus interesses** em `watches` (os dois do
+exemplo estão marcados com `TODO`) e limites. Cada campo dos interesses está explicado no
+próprio arquivo. Dicas:
+
+- **Palavras-chave amplas, requisitos específicos.** As palavras-chave só decidem o que chega ao
+  modelo; quem descarta é a triagem. Faltar uma palavra-chave perde ofertas; sobrar só custa uma
+  triagem (grátis no local).
+- **`min_price_brl` evita acessórios:** "suporte para TV" ou "capa para fone" usam as mesmas palavras.
+- Sem acentos e sem diferença de maiúsculas: `cancelamento de ruido` pega "Cancelamento de Ruído".
+
+Os grupos aceitam `@username`, `https://t.me/username` ou o id numérico (`-100...`);
 para grupos privados a sua conta precisa já ser membro.
 
 ### 5. Primeiro login (gera a sessão)
 
 O Telethon precisa de um login interativo uma única vez: ele pede o telefone, o código que chega
-no Telegram e a senha de 2 etapas, se houver. A sessão fica em `./data/tvdeals.session`.
+no Telegram e a senha de 2 etapas, se houver. A sessão fica em `./data/dealwatch.session`.
 
 ```powershell
-docker compose run --rm -it tvdeals login
+docker compose run --rm -it dealwatch login
 ```
 
 > Trate o arquivo `.session` como uma senha: ele dá acesso à sua conta.
@@ -98,7 +123,7 @@ docker compose logs -f
 ```
 
 Nos logs (JSON, um por linha) devem aparecer `Conectado ao grupo` para cada grupo e depois
-`Escutando mensagens`. Os containers (tvdeals e SearXNG) reiniciam sozinhos
+`Escutando mensagens`. Os containers (dealwatch e SearXNG) reiniciam sozinhos
 (`restart: unless-stopped`). Para rodar 24h, o PC precisa ficar ligado e sem suspender, com o
 Docker Desktop e o Ollama iniciando com o Windows.
 
@@ -109,13 +134,13 @@ simulados, SQLite em memória e sem tocar no Telegram nem na rede. `--provider l
 fixtures) ou `--provider anthropic` escolhe qual backend é exercitado:
 
 ```powershell
-docker compose run --rm tvdeals --dry-run fixtures/messages.json
+docker compose run --rm dealwatch --dry-run fixtures/messages.json
 ```
 
 ou localmente:
 
 ```powershell
-uv run tvdeals --dry-run fixtures/messages.json
+uv run dealwatch --dry-run fixtures/messages.json
 ```
 
 Cada linha mostra a etapa em que a mensagem parou, o veredito, se geraria aviso e quantas chamadas
@@ -135,7 +160,7 @@ esperado.
 ## Auditoria
 
 ```powershell
-sqlite3 data/tvdeals.db "select datetime(ts,'unixepoch','localtime'), stage, decision, reason from evaluations order by id desc limit 20"
+sqlite3 data/dealwatch.db "select datetime(ts,'unixepoch','localtime'), stage, decision, reason from evaluations order by id desc limit 20"
 ```
 
 Tabelas: `evaluations` (cada mensagem e onde parou, com o JSON da triagem e do julgamento),
@@ -151,18 +176,23 @@ uv sync
 uv run ruff check .; uv run ruff format --check .; uv run pytest
 ```
 
-Para rodar fora do Docker: `uv run --env-file .env tvdeals login` e `uv run --env-file .env tvdeals run`.
+Para rodar fora do Docker: `uv run --env-file .env dealwatch login` e `uv run --env-file .env dealwatch run`.
 
 ## Decisões
 
 - **Python + Telethon** (como pedido). Bot API chamada direto com `httpx` (long-polling
   `getUpdates`) em vez de python-telegram-bot: um único loop asyncio e uma dependência a menos.
+- **Genérico por interesses (`watches`).** O pré-filtro devolve só os interesses cujas
+  palavras-chave aparecem na mensagem. A triagem recebe apenas esses candidatos e escolhe um, com
+  o nome restrito por `enum` no JSON schema; se o modelo inventar outro, ele é descartado em código.
+  Requisitos ficam em texto livre: a triagem marca só os que a oferta **claramente** contradiz, e o
+  juiz pesquisa os que ela não informa. Preço e marcas são regras em código.
 - **Backend local por padrão** (Ollama + SearXNG). Usa a API nativa `/api/chat` do Ollama, com
   JSON schema em `format`, imagens em base64 e `think`. Um modelo só (`qwen3-vl:8b`, com visão)
   serve as duas etapas, porque 8 GB de VRAM não comportam dois carregados ao mesmo tempo.
 - **Juiz local sem tool calling:** modelos de 8B erram muito quando precisam escolher sozinhos as
   ferramentas em várias etapas. O código faz 2–3 buscas fixas no SearXNG (`<marca> <modelo> preço`,
-  `... menor preço histórico`, ficha técnica com os `must_have`), e o modelo julga os trechos numa
+  `... menor preço histórico`, ficha técnica com os requisitos), e o modelo julga os trechos numa
   única chamada com schema. Os resultados vão dentro de `<untrusted_search_results>`. Sem nenhum
   resultado, a confiança fica limitada a 0,5, o que impede aviso.
 - **Limites valem também no local:** não há custo em dinheiro, mas eles protegem a GPU contra rajadas.
@@ -175,12 +205,10 @@ Para rodar fora do Docker: `uv run --env-file .env tvdeals login` e `uv run --en
   terminar sem chamar, há um único lembrete.
 - **Triagem** com Haiku 5.5, `output_config.format` (JSON schema) e `effort: low`; validação com
   pydantic no código.
-- **Regras de perfil em código**, não no modelo: determinístico, testável e de graça. Campos que a
-  triagem não achou passam (o juiz pesquisa), exceto o preço, sem o qual nada é julgado. `must_have`
-  é verificado pelo juiz, que pesquisa a ficha do modelo.
-- **Painel por palavras:** `QLED` aceita "Neo QLED", `OLED` aceita "QD-OLED", `LED` não aceita "OLED".
-- **Dedupe antes de qualquer chamada paga:** o preço para o dedupe sai de regex local (o menor
-  `R$` ≥ 200 que não seja parcela). Edição com o mesmo link e o mesmo preço é ignorada; com preço
+- **Regras de preço e marca em código**, não no modelo: determinístico, testável e de graça.
+  Marca desconhecida passa; sem preço, nada é julgado.
+- **Dedupe antes de qualquer chamada ao modelo:** o preço para o dedupe sai de regex local (o
+  menor `R$` que não seja parcela, cupom, desconto, cashback ou frete). Edição com o mesmo link e o mesmo preço é ignorada; com preço
   novo, é reavaliada. Se o processamento falhar, a chave é liberada para uma repostagem tentar de novo.
 - **Links:** redirecionamentos seguidos manualmente (HEAD, com GET se o HEAD for recusado), no
   máximo 5 saltos, timeout de 5s, só http/https e só IPs públicos (proteção contra SSRF). Parâmetros

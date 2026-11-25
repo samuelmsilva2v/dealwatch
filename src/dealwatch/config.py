@@ -7,16 +7,20 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, model_validator
 
 
-class TvProfile(BaseModel):
-    sizes_inches: list[int] = []
-    panel_types: list[str] = []
+class Watch(BaseModel):
+    """One thing the buyer is looking for. The model sees all of it; code checks price/brand."""
+
+    name: str = Field(min_length=1)
+    description: str = ""  # natural language: what counts as a match
+    keywords: list[str] = Field(min_length=1)  # free local prefilter
+    requirements: list[str] = []  # e.g. "55 a 65 polegadas", "HDMI 2.1"; checked by the models
     brands_allow: list[str] = []
     brands_block: list[str] = []
+    min_price_brl: float | None = None  # filters accessories/parts posted with the same words
     max_price_brl: float | None = None
-    must_have: list[str] = []
     notes: str = ""
 
 
@@ -48,17 +52,26 @@ class AppConfig(BaseModel):
     provider: Literal["local", "anthropic"] = "local"
     local: LocalLLM = LocalLLM()
     groups: list[str | int] = []
-    tv_profile: TvProfile = TvProfile()
-    keywords: list[str] = []
+    watches: list[Watch] = Field(min_length=1)
     models: Models = Models()
     limits: Limits = Limits()
     log_level: str = "INFO"
+
+    @model_validator(mode="after")
+    def _unique_watch_names(self):
+        names = [w.name for w in self.watches]
+        if len(names) != len(set(names)):
+            raise ValueError("watches: nomes precisam ser únicos")
+        return self
+
+    def watch(self, name: str | None) -> Watch | None:
+        return next((w for w in self.watches if w.name == name), None)
 
 
 class Secrets(BaseModel):
     tg_api_id: int
     tg_api_hash: SecretStr
-    tg_session_path: str = "data/tvdeals"
+    tg_session_path: str = "data/dealwatch"
     bot_token: SecretStr
     bot_chat_id: int
     anthropic_api_key: SecretStr | None = None  # only for provider: anthropic

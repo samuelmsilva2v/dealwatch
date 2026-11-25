@@ -12,7 +12,7 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
 
-from tvdeals.filters import URL_RE, normalize
+from dealwatch.filters import URL_RE, normalize
 
 log = logging.getLogger(__name__)
 
@@ -66,7 +66,7 @@ class UrlResolver:
             else httpx.AsyncClient(
                 timeout=timeout,
                 follow_redirects=False,
-                headers={"User-Agent": "Mozilla/5.0 (compatible; tvdeals/0.1)"},
+                headers={"User-Agent": "Mozilla/5.0 (compatible; dealwatch/0.1)"},
             )
         )
 

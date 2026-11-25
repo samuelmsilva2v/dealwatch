@@ -1,7 +1,7 @@
 services:
-  tvdeals:
+  dealwatch:
     build: .
-    image: tvdeals:latest
+    image: dealwatch:latest
     restart: unless-stopped
     depends_on:
       - searxng
@@ -11,8 +11,8 @@ services:
       - path: .env
         required: false
     environment:
-      TG_SESSION_PATH: /data/tvdeals
-      DB_PATH: /data/tvdeals.db
+      TG_SESSION_PATH: /data/dealwatch
+      DB_PATH: /data/dealwatch.db
       CONFIG_PATH: /config/config.yaml
       # Ollama runs on the host (outside Docker) to use the GPU directly
       OLLAMA_BASE_URL: http://host.docker.internal:11434

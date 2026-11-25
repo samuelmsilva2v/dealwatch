@@ -1,23 +1,30 @@
 import pytest
 
-from tvdeals.dedupe import UrlResolver, dedupe_key, normalize_text, strip_tracking
-from tvdeals.filters import compile_keywords, extract_price, extract_urls, prefilter
+from dealwatch.config import Watch
+from dealwatch.dedupe import UrlResolver, dedupe_key, normalize_text, strip_tracking
+from dealwatch.filters import Prefilter, extract_price, extract_urls
 
-KW = compile_keywords(["tv", "smart tv", "polegadas", "oled", "qled", "4k", "televisao"])
+TV = Watch(name="TV", keywords=["tv", "smart tv", "polegadas", "oled", "qled", "televisao"])
+FONE = Watch(name="Fone", keywords=["fone", "headphone", "cancelamento de ruído"])
+PF = Prefilter([TV, FONE])
+
+
+def names(text):
+    return [w.name for w in PF.candidates(text)]
 
 
 @pytest.mark.parametrize(
-    "text",
+    ("text", "expected"),
     [
-        '🔥 Smart TV LG OLED 55" C4 por R$ 4.299',
-        "Televisão Samsung 65 polegadas Crystal",
-        "Samsung QN90D 65'' Neo QLED",
-        "Monitor? Não, é TV 4K 50 pol",
-        "LG 55 pol UHD",  # size pattern alone is enough
+        ('🔥 Smart TV LG OLED 55" C4 por R$ 4.299', ["TV"]),
+        ("Televisão Samsung 65 polegadas Crystal", ["TV"]),  # accents ignored
+        ("Samsung QN90D 65'' Neo QLED", ["TV"]),
+        ("Fone Sony com Cancelamento de Ruido", ["Fone"]),  # multi-word keyword, no accent
+        ("Combo TV + headphone", ["TV", "Fone"]),  # can match several watches
     ],
 )
-def test_prefilter_matches_tv_posts(text):
-    assert prefilter(text, KW)
+def test_prefilter_matches_watches(text, expected):
+    assert names(text) == expected
 
 
 @pytest.mark.parametrize(
@@ -26,23 +33,27 @@ def test_prefilter_matches_tv_posts(text):
         "Air fryer Mondial 4L por R$ 299",
         "Fralda Pampers tamanho G",
         "Cupom de 10% no app https://loja.com/tv-promo?ref=x",  # keyword only inside URL
-        "Cafeteira Nespresso Inissia",
         "",
     ],
 )
 def test_prefilter_rejects_irrelevant(text):
-    assert not prefilter(text, KW)
+    assert names(text) == []
 
 
 def test_prefilter_word_boundary():
-    assert not prefilter("Teclado Tvoz gamer", KW)
-    assert not prefilter("Kit atividades criativas", KW)  # 'tv' inside 'atividades' no
+    assert names("Teclado Tvoz gamer") == []
+    assert names("Kit atividades criativas") == []  # 'tv' inside 'atividades' no
+    assert names("Telefone sem fio") == []  # 'fone' inside 'telefone' no
 
 
 def test_extract_price():
     assert extract_price("De R$ 5.999,00 por R$ 4.299,90 à vista") == 4299.90
     assert extract_price("R$3499 no pix ou 10x de R$ 379,90") == 3499.0
-    assert extract_price("cupom de R$ 50 off") is None
+    assert extract_price("Pilhas por R$ 19,90") == 19.90  # cheap products work too
+    assert extract_price("Fone R$ 1.349 (cupom SONY150 de R$ 150 off)") == 1349.0
+    assert extract_price("Kit R$ 89,90, economize R$ 30") == 89.90
+    assert extract_price("Cupom de R$ 50 em compras acima de R$ 0") is None
+    assert extract_price("frete R$ 15 ou R$ 0 com Prime") is None
     assert extract_price("sem preço") is None
 
 
@@ -78,7 +89,7 @@ async def test_offline_resolver_only_normalizes():
 async def test_resolver_follows_redirects_and_blocks_private(monkeypatch):
     import httpx
 
-    import tvdeals.dedupe as d
+    import dealwatch.dedupe as d
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.host == "sho.rt":
@@ -101,7 +112,7 @@ def test_listener_collects_text_entity_and_button_urls():
 
     from telethon.tl.types import MessageEntityTextUrl
 
-    from tvdeals.listener import message_urls
+    from dealwatch.listener import message_urls
 
     ent = MessageEntityTextUrl(offset=0, length=4, url="https://amzn.to/hidden")
     button = SimpleNamespace(url="https://sho.rt/btn")

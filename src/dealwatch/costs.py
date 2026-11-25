@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from tvdeals.storage import Storage
+from dealwatch.storage import Storage
 
 log = logging.getLogger(__name__)
 

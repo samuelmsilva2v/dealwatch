@@ -10,8 +10,8 @@ from dataclasses import dataclass, field
 from telethon import TelegramClient, events
 from telethon.tl.types import MessageEntityTextUrl, MessageEntityUrl
 
-from tvdeals.config import Secrets
-from tvdeals.filters import extract_urls
+from dealwatch.config import Secrets
+from dealwatch.filters import extract_urls
 
 log = logging.getLogger(__name__)
 

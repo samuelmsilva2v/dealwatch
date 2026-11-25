@@ -3,8 +3,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from tvdeals.config import load_config, load_secrets
-from tvdeals.storage import Storage
+from dealwatch.config import load_config, load_secrets
+from dealwatch.storage import Storage
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -21,7 +21,20 @@ def test_example_config_loads():
     cfg = load_config(ROOT / "config.example.yaml")
     assert cfg.models.triage == "claude-haiku-5-5"
     assert cfg.limits.judge_per_hour == 20 and cfg.limits.judge_per_day == 100
-    assert "oled" in cfg.keywords
+    assert [w.name for w in cfg.watches] == ["TV OLED/QLED", "Fone com ANC"]
+    assert cfg.watch("Fone com ANC").max_price_brl == 1500 and cfg.watch("x") is None
+
+
+def test_watches_are_validated():
+    from dealwatch.config import AppConfig
+
+    with pytest.raises(ValidationError):
+        AppConfig.model_validate({"watches": []})  # at least one
+    with pytest.raises(ValidationError):
+        AppConfig.model_validate({"watches": [{"name": "TV", "keywords": []}]})  # needs keywords
+    dup = {"name": "TV", "keywords": ["tv"]}
+    with pytest.raises(ValidationError):
+        AppConfig.model_validate({"watches": [dup, dup]})  # unique names
 
 
 def test_secrets_from_env_and_missing():
