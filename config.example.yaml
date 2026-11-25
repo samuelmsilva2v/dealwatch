@@ -7,10 +7,13 @@ local:
   # No Docker estas duas URLs são substituídas por OLLAMA_BASE_URL e SEARXNG_URL do compose.
   base_url: http://localhost:11434
   searxng_url: http://localhost:8888
-  triage_model: qwen3-vl:8b   # precisa de visão (ofertas só com imagem)
-  judge_model: qwen3-vl:8b    # mesmo modelo: com 8 GB de VRAM não cabem dois
-  triage_think: false         # triagem rápida
+  triage_model: qwen3:8b      # veja "Qual modelo usar" no README
+  judge_model: qwen3:8b       # mesmo modelo: com 8 GB de VRAM não cabem dois
+  triage_think: false         # triagem rápida; descartes por requisito são reconferidos pensando
   judge_think: true           # o juiz raciocina antes de responder
+  triage_max_tokens: 2048     # tetos por chamada (incluem o raciocínio)
+  recheck_max_tokens: 6144    # reconferência de um descarte, pensando
+  judge_max_tokens: 6144
   num_ctx: 8192
   keep_alive: 30m             # tempo que o modelo fica carregado na GPU após a última oferta
   timeout_s: 300

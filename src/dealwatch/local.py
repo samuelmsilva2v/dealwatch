@@ -48,6 +48,7 @@ class OllamaClient:
         messages: list[dict],
         schema: dict,
         think: bool | None,
+        max_tokens: int,
     ) -> str:
         payload = {
             "model": model,
@@ -55,7 +56,8 @@ class OllamaClient:
             "format": schema,
             "stream": False,
             "keep_alive": self.cfg.keep_alive,
-            "options": {"temperature": 0, "num_ctx": self.cfg.num_ctx},
+            # num_predict caps thinking + answer: a looping model fails fast instead of hanging
+            "options": {"temperature": 0, "num_ctx": self.cfg.num_ctx, "num_predict": max_tokens},
         }
         if think is not None:
             payload["think"] = think
@@ -77,6 +79,11 @@ class OllamaClient:
                 "seconds": round((data.get("total_duration") or 0) / 1e9, 1),
             }},
         )  # fmt: skip
+        if data.get("done_reason") == "length":
+            raise RuntimeError(
+                f"{model} passou de {max_tokens} tokens sem terminar a resposta "
+                "(modelo que ignora think=false ou em loop)"
+            )
         return (data.get("message") or {}).get("content") or ""
 
     async def _post(self, payload: dict) -> dict:
@@ -187,17 +194,35 @@ class LocalTriager:
     async def run(
         self, text: str, url: str | None, image: bytes | None, watches: list[Watch]
     ) -> TriageResult:
+        if not self.cfg.vision:
+            image = None  # text-only model: triage from the caption alone
         user = {"role": "user", "content": user_text(text, url, image is not None, watches)}
         if image:
             user["images"] = [base64.standard_b64encode(image).decode()]
-        content = await self.ollama.chat(
-            "triage",
-            self.cfg.triage_model,
-            [{"role": "system", "content": TRIAGE_SYSTEM}, user],
-            triage_schema([w.name for w in watches]),
-            self.cfg.triage_think,
-        )
-        return finish_triage(parse_triage_json(content), url, watches)
+        messages = [{"role": "system", "content": TRIAGE_SYSTEM}, user]
+        schema = triage_schema([w.name for w in watches])
+
+        async def ask(purpose: str, think: bool | None, max_tokens: int) -> TriageResult:
+            content = await self.ollama.chat(
+                purpose, self.cfg.triage_model, messages, schema, think, max_tokens
+            )
+            return finish_triage(parse_triage_json(content), url, watches, text, image is not None)
+
+        result = await ask("triage", self.cfg.triage_think, self.cfg.triage_max_tokens)
+        if result.violated_requirements and not self.cfg.triage_think:
+            # Without thinking, 8B models misread numbers ("144Hz violates 120Hz"). Rejections are
+            # rare, so double-check only those with thinking on instead of thinking every time.
+            try:
+                result = await ask("triage_recheck", True, self.cfg.recheck_max_tokens)
+            except (RuntimeError, ValueError) as e:
+                # A failed double-check must not lose a deal: drop the unconfirmed violations
+                # and let the judge (which looks the specs up) decide.
+                log.warning(
+                    "Reconferência da triagem falhou; violações ignoradas",
+                    extra={"fields": {"error": str(e)[:200]}},
+                )
+                result.violated_requirements = []
+        return result
 
 
 class LocalJudge:
@@ -217,6 +242,7 @@ class LocalJudge:
             ],
             VERDICT_SCHEMA,
             self.cfg.judge_think,
+            self.cfg.judge_max_tokens,
         )
         try:
             verdict = Verdict.model_validate(json.loads(content))

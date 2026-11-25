@@ -52,8 +52,24 @@ def test_schema_restricts_watch_to_candidates():
 
 
 def test_finish_triage_drops_unknown_watch_and_fills_url():
-    t = finish_triage(TriageResult(**{**GOOD, "watch": "Inventado"}), "https://x.com", [TV])
+    t = finish_triage(TriageResult(**{**GOOD, "watch": "Inventado"}), "https://x.com", [TV], "")
     assert t.watch is None and t.url == "https://x.com"
+
+
+def test_violations_need_evidence_from_the_post():
+    post = 'TCL 50" 4K UHD por R$ 1.899'
+    claims = [
+        {"requirement": "55 a 65 polegadas", "evidence": "TCL 50”"},  # quote style differs: ok
+        {"requirement": "HDMI 2.1", "evidence": "não menciona HDMI"},  # not in post: dropped
+        {"requirement": "120Hz", "evidence": ""},  # empty: dropped
+    ]
+    t = finish_triage(TriageResult(**{**GOOD, "violated_requirements": claims}), None, [TV], post)
+    assert [v.requirement for v in t.violated_requirements] == ["55 a 65 polegadas"]
+    # evidence read from an image can't be checked against the text: kept
+    t = finish_triage(
+        TriageResult(**{**GOOD, "violated_requirements": claims[1:2]}), None, [TV], post, True
+    )
+    assert len(t.violated_requirements) == 1
 
 
 def test_fence_cannot_be_escaped():
@@ -97,7 +113,7 @@ async def test_triager_sends_schema_and_logs_cost():
         ({"price_brl": 89.9}, False),  # below min: accessory
         ({"brand": "PHILCO"}, False),
         ({"brand": None}, True),  # unknown brand passes
-        ({"violated_requirements": ["55 polegadas"]}, False),
+        ({"violated_requirements": [{"requirement": "55 polegadas", "evidence": "50"}]}, False),
     ],
 )
 def test_profile_rules(changes, ok):

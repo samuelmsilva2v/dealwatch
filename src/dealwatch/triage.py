@@ -13,6 +13,11 @@ from dealwatch.filters import normalize
 from dealwatch.storage import Storage
 
 
+class Violation(BaseModel):
+    requirement: str
+    evidence: str  # quote from the post that contradicts the requirement
+
+
 class TriageResult(BaseModel):
     is_deal: bool
     watch: str | None = None
@@ -25,7 +30,7 @@ class TriageResult(BaseModel):
     conditions: str | None = None
     url: str | None = None
     specs: list[str] = []
-    violated_requirements: list[str] = []
+    violated_requirements: list[Violation] = []
 
 
 def _nullable(t: str) -> dict:
@@ -47,7 +52,18 @@ def triage_schema(watch_names: list[str]) -> dict:
             "conditions": _nullable("string"),
             "url": _nullable("string"),
             "specs": {"type": "array", "items": {"type": "string"}},
-            "violated_requirements": {"type": "array", "items": {"type": "string"}},
+            "violated_requirements": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "requirement": {"type": "string"},
+                        "evidence": {"type": "string"},
+                    },
+                    "required": ["requirement", "evidence"],
+                    "additionalProperties": False,
+                },
+            },
         },
         "required": list(TriageResult.model_fields),
         "additionalProperties": False,
@@ -73,8 +89,13 @@ Rules:
 - store: retailer, and the marketplace seller if mentioned (e.g. "Amazon (vendido por Amazon)").
 - conditions: short Portuguese note on payment/shipping/stock conditions, null if none.
 - specs: up to 6 key specs stated in the post or image (e.g. "55 polegadas", "OLED", "1TB").
-- violated_requirements: requirements of the chosen watch that the post CLEARLY contradicts.
-  If the post does not say, the requirement is NOT violated (a later step looks it up).
+- violated_requirements: requirements of the chosen watch that the post CLEARLY contradicts,
+  each with evidence = the exact words copied from the post that contradict it (e.g. requirement
+  "55 a 65 polegadas", evidence "50\""). A requirement the post does not mention is NOT
+  violated: leave it out (a later step looks it up). No evidence in the post, no violation.
+  A value that meets or exceeds a requirement satisfies it: "144Hz" satisfies "120Hz", "65
+  polegadas" satisfies "55 a 65 polegadas", "1TB" satisfies "pelo menos 512GB". Only list a
+  violation when the post shows a value outside the requirement. Usually the list is empty.
 - url: the deal link (prefer the resolved link given separately). Use null for unknown fields;
   never guess a value that is not in the post or image."""
 
@@ -133,11 +154,30 @@ def parse_triage_json(text: str) -> TriageResult:
         raise ValueError(f"invalid triage JSON: {e}") from e
 
 
-def finish_triage(result: TriageResult, url: str | None, watches: list[Watch]) -> TriageResult:
+def _squash(s: str) -> str:
+    return " ".join("".join(c if c.isalnum() else " " for c in normalize(s)).split())
+
+
+def finish_triage(
+    result: TriageResult,
+    url: str | None,
+    watches: list[Watch],
+    text: str,
+    saw_image: bool = False,
+) -> TriageResult:
     if url and not result.url:
         result.url = url
     if result.watch not in {w.name for w in watches}:
         result.watch = None  # local models may not honour the enum
+    if not saw_image:
+        # Small models flag requirements the post merely doesn't mention. Keep a violation only
+        # if its quoted evidence really is in the post (an image can't be checked, so trust it).
+        post = _squash(text)
+        result.violated_requirements = [
+            v
+            for v in result.violated_requirements
+            if _squash(v.evidence) and _squash(v.evidence) in post
+        ]
     return result
 
 
@@ -159,7 +199,7 @@ class Triager:
             output_config={"effort": "low", "format": {"type": "json_schema", "schema": schema}},
         )
         record_usage(self.storage, "triage", response)
-        return finish_triage(parse_triage(response), url, watches)
+        return finish_triage(parse_triage(response), url, watches, text, image is not None)
 
 
 def _norm(s: str) -> str:
@@ -175,7 +215,9 @@ def brl(value: float | None) -> str:
 def profile_matches(t: TriageResult, w: Watch) -> tuple[bool, str]:
     """Deterministic checks on top of the model's match. Unknown brand passes; price is required."""
     if t.violated_requirements:
-        return False, "não atende: " + "; ".join(t.violated_requirements[:3])
+        return False, "não atende: " + "; ".join(
+            f"{v.requirement} ({v.evidence})" for v in t.violated_requirements[:3]
+        )
     if t.price_brl is None:
         return False, "preço não identificado"
     if w.max_price_brl is not None and t.price_brl > w.max_price_brl:

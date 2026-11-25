@@ -38,9 +38,13 @@ class Limits(BaseModel):
 
 class LocalLLM(BaseModel):
     base_url: str = "http://localhost:11434"
-    triage_model: str = "qwen3-vl:8b"
-    judge_model: str = "qwen3-vl:8b"
+    triage_model: str = "qwen3:8b"
+    judge_model: str = "qwen3:8b"
     triage_think: bool | None = False  # None = model default
+    triage_max_tokens: int = 2048
+    recheck_max_tokens: int = 6144  # re-check of a rejection, with thinking (fits num_ctx 8192)
+    judge_max_tokens: int = 6144
+    vision: bool = True  # set at startup from the model's capabilities (see check_ollama)
     judge_think: bool | None = True
     num_ctx: int = 8192
     keep_alive: str = "30m"

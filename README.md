@@ -24,7 +24,7 @@ Dois backends, escolhidos por `provider` no `config.yaml`:
 
 | | `local` (padrão) | `anthropic` |
 |---|---|---|
-| Modelo | Ollama na sua GPU (`qwen3-vl:8b`) | Claude Haiku 5.5 (triagem) + Sonnet 5.5 (juiz) |
+| Modelo | Ollama na sua GPU (`qwen3:8b`) | Claude Haiku 5.5 (triagem) + Sonnet 5.5 (juiz) |
 | Busca de preços | SearXNG (container no compose): o código faz buscas fixas | busca web da Claude: o modelo decide o que pesquisar e lê as páginas |
 | Custo | grátis (energia do PC) | por uso, na conta da API (~US$ 0,05 por julgamento) |
 | Precisão | menor: só vê os trechos dos resultados | maior |
@@ -63,19 +63,19 @@ O bot só responde a comandos vindos desse chat id.
 
 ### 3. Modelo local (Ollama)
 
-Com o Ollama instalado e aberto, baixe o modelo (~6 GB, uma vez só):
+Com o Ollama instalado e aberto, baixe o modelo (~5 GB, uma vez só):
 
 ```powershell
-ollama pull qwen3-vl:8b
+ollama pull qwen3:8b
 ```
 
 O Ollama roda fora do Docker, direto no Windows, para usar a GPU. O container o acessa por
 `host.docker.internal:11434`. Se o serviço logar `Ollama inacessível`, defina a variável de
 ambiente do Windows `OLLAMA_HOST=0.0.0.0` e reinicie o Ollama.
 
-Com 8 GB de VRAM, use **um único modelo com visão** para triagem e juiz: dois modelos diferentes
-ficariam se revezando na GPU a cada oferta. Para trocar, mude `triage_model`/`judge_model` (o
-modelo da triagem precisa ter visão).
+Com 8 GB de VRAM, use **um único modelo** para triagem e juiz: dois modelos diferentes ficariam se
+revezando na GPU a cada oferta. Para trocar, mude `triage_model`/`judge_model` (veja "Qual modelo
+usar" abaixo).
 
 > Para usar a Claude em vez disso: `provider: anthropic` no `config.yaml` e `ANTHROPIC_API_KEY`
 > no `.env` (chave em <https://platform.claude.com> → API Keys, cobrada à parte da assinatura).
@@ -148,6 +148,50 @@ ao modelo teria feito. Mensagens irrelevantes mostram `chamadas_modelo=0`. Uma f
 `mock_triage` falha se o pipeline tentar chamar o modelo. Sai com código 1 se algo divergir do
 esperado.
 
+## Testar com o modelo de verdade (sem Telegram)
+
+As mesmas fixtures, mas com o seu Ollama (ou a Claude) respondendo de verdade:
+
+```powershell
+uv run dealwatch --dry-run fixtures/messages.json --live --model qwen3:8b
+```
+
+O modelo e as URLs vêm do `config.yaml`, se existir; `--model` sobrescreve os dois modelos. Aqui só
+a etapa e o interesse escolhido são conferidos, porque o veredito depende do modelo e da busca. Cada
+linha mostra também o tempo gasto. As fixtures não têm foto de verdade, então as que vêm "só com
+imagem" são triadas pela legenda.
+
+Para testar uma mensagem qualquer (cole o texto de uma promoção real) contra os **seus**
+interesses do `config.yaml`:
+
+```powershell
+uv run dealwatch --try "Smart TV LG OLED 55 C4 por R$ 3.999 no PIX https://amzn.to/xxxx" --model qwen3:8b
+```
+
+O comando mostra a etapa em que a mensagem parou, o JSON da triagem e do julgamento, o aviso que
+seria enviado e o tempo total. Para o juiz ter preços para comparar, suba o SearXNG antes:
+
+```powershell
+docker compose up -d searxng
+```
+
+### Qual modelo usar
+
+Medido numa RTX 5060 (8 GB), triagem de uma oferta de TV:
+
+| Modelo | Visão | Resultado |
+|---|---|---|
+| **`qwen3:8b`** | não | **recomendado.** Cabe inteiro na GPU (6,2 GB), ~6 s por triagem sem raciocínio, JSON correto. Ofertas só com imagem são triadas pela legenda. |
+| `qwen3-vl:8b` | sim | **não use** nesta GPU: ignora `think: false` (raciocina sempre, ~5 mil caracteres), não cabe inteiro na VRAM (5,4 de 6,3 GB) e roda a ~20 tokens/s. Uma triagem passou de 100 s e terminou cortada. |
+
+O serviço detecta sozinho se o modelo da triagem tem visão (`/api/show`). Sem visão, ele avisa no
+log e usa só o texto. Toda chamada tem teto de tokens (`triage_max_tokens`, `judge_max_tokens`):
+um modelo que entra em loop gera um erro registrado, em vez de travar o serviço.
+
+**Segunda opinião nos descartes:** sem raciocínio, o `qwen3:8b` às vezes erra comparações
+("144Hz viola 120Hz"). Por isso, quando a triagem rápida quer descartar uma oferta por requisito, ela
+é refeita com raciocínio ligado (~30 s). O caminho normal continua rápido, e só esses casos custam mais.
+
 ## Comandos do bot
 
 | Comando | O que faz |
@@ -188,7 +232,7 @@ Para rodar fora do Docker: `uv run --env-file .env dealwatch login` e `uv run --
   Requisitos ficam em texto livre: a triagem marca só os que a oferta **claramente** contradiz, e o
   juiz pesquisa os que ela não informa. Preço e marcas são regras em código.
 - **Backend local por padrão** (Ollama + SearXNG). Usa a API nativa `/api/chat` do Ollama, com
-  JSON schema em `format`, imagens em base64 e `think`. Um modelo só (`qwen3-vl:8b`, com visão)
+  JSON schema em `format`, imagens em base64 e `think`. Um modelo só (`qwen3:8b`)
   serve as duas etapas, porque 8 GB de VRAM não comportam dois carregados ao mesmo tempo.
 - **Juiz local sem tool calling:** modelos de 8B erram muito quando precisam escolher sozinhos as
   ferramentas em várias etapas. O código faz 2–3 buscas fixas no SearXNG (`<marca> <modelo> preço`,

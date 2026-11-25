@@ -75,7 +75,7 @@
       "id": "tv_link_encurtado_tamanho_fora",
       "text": "TCL 50\" 4K UHD P755 Google TV por R$ 1.899 🚚 frete grátis\nhttps://bit.ly/tcl50promo",
       "urls": ["https://bit.ly/tcl50promo"],
-      "mock_triage": {"is_deal": true, "watch": "TV OLED/QLED", "product": "Smart TV TCL 50\" P755", "brand": "TCL", "model": "50P755", "price_brl": 1899.0, "store": null, "coupon": null, "conditions": "frete grátis", "url": null, "specs": ["50 polegadas", "LED", "4K"], "violated_requirements": ["55 a 65 polegadas", "painel OLED ou QLED"]},
+      "mock_triage": {"is_deal": true, "watch": "TV OLED/QLED", "product": "Smart TV TCL 50\" P755", "brand": "TCL", "model": "50P755", "price_brl": 1899.0, "store": null, "coupon": null, "conditions": "frete grátis", "url": null, "specs": ["50 polegadas", "LED", "4K"], "violated_requirements": [{"requirement": "55 a 65 polegadas", "evidence": "TCL 50\""}, {"requirement": "painel OLED ou QLED", "evidence": "4K UHD"}]},
       "expect": {"stage": "profile", "decision": "mismatch", "notified": false}
     },
     {
@@ -127,7 +127,7 @@
     {
       "id": "fone_sem_anc",
       "text": "Fone JBL Tune 520BT bluetooth por R$ 199 https://www.amazon.com.br/dp/B0JBL52000",
-      "mock_triage": {"is_deal": true, "watch": "Fone com ANC", "product": "Fone JBL Tune 520BT", "brand": "JBL", "model": "Tune 520BT", "price_brl": 199.0, "store": "Amazon", "coupon": null, "conditions": null, "url": null, "specs": ["bluetooth", "sem cancelamento de ruído"], "violated_requirements": ["cancelamento de ruído ativo"]},
+      "mock_triage": {"is_deal": true, "watch": "Fone com ANC", "product": "Fone JBL Tune 520BT", "brand": "JBL", "model": "Tune 520BT", "price_brl": 199.0, "store": "Amazon", "coupon": null, "conditions": null, "url": null, "specs": ["bluetooth", "sem cancelamento de ruído"], "violated_requirements": [{"requirement": "cancelamento de ruído ativo", "evidence": "JBL Tune 520BT"}]},
       "expect": {"stage": "profile", "decision": "mismatch", "notified": false}
     }
   ]

@@ -55,6 +55,66 @@ async def test_triage_sends_schema_image_and_think_flag():
     assert st.day_counters()["calls"]["triage"]["cost"] == 0
 
 
+async def test_violation_is_rechecked_with_thinking():
+    first = {**TRI, "violated_requirements": [{"requirement": "120Hz", "evidence": "144Hz"}]}
+    bodies = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        bodies.append(body)
+        answer = first if len(bodies) == 1 else TRI  # thinking fixes the misread
+        return httpx.Response(200, json={"message": {"content": json.dumps(answer)}})
+
+    cfg, st, ollama, _ = stack(handler)
+    t = await LocalTriager(ollama, cfg).run("TV LG 144Hz", None, None, [TV])
+    assert t.violated_requirements == []
+    assert [b["think"] for b in bodies] == [False, True]
+    assert st.day_counters()["calls"]["triage_recheck"]["count"] == 1
+
+
+async def test_failed_recheck_keeps_the_deal():
+    first = {**TRI, "violated_requirements": [{"requirement": "120Hz", "evidence": "144Hz"}]}
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx.Response(200, json={"message": {"content": json.dumps(first)}})
+        return httpx.Response(200, json={"message": {"content": ""}, "done_reason": "length"})
+
+    cfg, _, ollama, _ = stack(handler)
+    t = await LocalTriager(ollama, cfg).run("TV LG 144Hz", None, None, [TV])
+    assert t.watch == "TV" and t.violated_requirements == []  # goes on to the judge
+
+
+async def test_clean_triage_is_not_rechecked():
+    fake = FakeLocal()
+    fake.next = {"triage": TRI}
+    cfg, _, ollama, _ = stack(fake.handle)
+    await LocalTriager(ollama, cfg).run("TV LG", None, None, [TV])
+    assert len(fake.requests) == 1
+    assert fake.requests[0][1]["options"]["num_predict"] == cfg.triage_max_tokens
+
+
+async def test_truncated_answer_fails_fast():
+    def handler(request):
+        return httpx.Response(200, json={"message": {"content": ""}, "done_reason": "length"})
+
+    cfg, _, ollama, _ = stack(handler)
+    with pytest.raises(RuntimeError, match="tokens"):
+        await LocalTriager(ollama, cfg).run("TV", None, None, [TV])
+
+
+async def test_text_only_model_gets_no_image():
+    fake = FakeLocal()
+    fake.next = {"triage": TRI}
+    cfg, _, ollama, _ = stack(fake.handle)
+    cfg.vision = False
+    await LocalTriager(ollama, cfg).run("TV LG", None, JPEG, [TV])
+    user = fake.requests[0][1]["messages"][1]
+    assert "images" not in user and "attached image" not in user["content"]
+
+
 async def test_judge_runs_fixed_searches_and_fences_results():
     fake = FakeLocal()
     fake.next = {"judge": VERDICT}

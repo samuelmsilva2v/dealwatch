@@ -127,3 +127,21 @@ def test_commands():
     st.log_evaluation(stage="judge", decision="bad", reason="caro", triage={"brand": "LG"})
     assert "bad" in command_reply("/last", st, lim)
     assert "/status" in command_reply("/xyz", st, lim)
+
+
+def test_live_check_rules():
+    from dealwatch.main import live_check
+    from dealwatch.pipeline import Outcome
+
+    def ok(stage, exp, notified=False, watch=None, image=False):
+        return live_check(Outcome(stage, "x", notified=notified, watch=watch), exp, image)[0]
+
+    assert ok("prefilter", {"stage": "prefilter"})
+    assert not ok("triage", {"stage": "prefilter"})  # free stages must match exactly
+    assert not ok("judge", {"stage": "duplicate"})
+    assert ok("judge", {"stage": "profile", "notified": False})  # rejected later: fine
+    assert not ok("judge", {"stage": "profile", "notified": False}, notified=True)
+    assert ok("judge", {"stage": "judge", "notified": True, "watch": "TV"}, watch="TV")
+    assert not ok("profile", {"stage": "judge", "notified": True, "watch": "TV"}, watch="TV")
+    assert ok("profile", {"stage": "judge", "notified": True}, image=True)  # price only in photo
+    assert not ok("error", {"stage": "judge", "notified": False})

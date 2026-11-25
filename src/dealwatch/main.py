@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import sys
+import time
 from datetime import UTC, datetime
 
 from dealwatch.config import AppConfig, load_config, load_secrets
@@ -62,26 +63,123 @@ def build_pipeline(cfg: AppConfig, storage: Storage, resolver, notifier, claude=
     return Pipeline(cfg, storage, resolver, triager, judge, notifier)
 
 
-async def check_ollama(cfg: AppConfig) -> None:
-    """Warn early (without exiting: Ollama may start later) if the server or models are missing."""
+async def check_ollama(cfg: AppConfig) -> bool:
+    """Warn early if the server or models are missing; detect vision. Returns False if unusable.
+
+    Never exits: in the service, Ollama may simply start later.
+    """
     import httpx
 
+    base = cfg.local.base_url.rstrip("/")
     try:
-        async with httpx.AsyncClient(timeout=5) as http:
-            tags = (await http.get(cfg.local.base_url.rstrip("/") + "/api/tags")).json()
+        async with httpx.AsyncClient(timeout=10) as http:
+            tags = (await http.get(f"{base}/api/tags")).json()
+            have = {m.get("name") for m in tags.get("models", [])}
+            ok = True
+            for model in {cfg.local.triage_model, cfg.local.judge_model}:
+                if model not in have and f"{model}:latest" not in have:
+                    log.error("Modelo não baixado no Ollama", extra={"fields": {"model": model}})
+                    ok = False
+            if ok:
+                show = await http.post(f"{base}/api/show", json={"model": cfg.local.triage_model})
+                caps = show.json().get("capabilities") or []
+                cfg.local.vision = "vision" in caps
+                if not cfg.local.vision:
+                    log.warning(
+                        "Modelo de triagem sem visão: ofertas só com imagem serão triadas "
+                        "apenas pela legenda",
+                        extra={"fields": {"model": cfg.local.triage_model}},
+                    )
+            return ok
     except (httpx.HTTPError, ValueError) as e:
-        log.error(
-            "Ollama inacessível", extra={"fields": {"url": cfg.local.base_url, "error": str(e)}}
-        )
-        return
-    have = {m.get("name") for m in tags.get("models", [])}
-    for model in {cfg.local.triage_model, cfg.local.judge_model}:
-        if model not in have and f"{model}:latest" not in have:
-            log.error("Modelo não baixado no Ollama", extra={"fields": {"model": model}})
+        log.error("Ollama inacessível", extra={"fields": {"url": base, "error": str(e)}})
+        return False
 
 
-async def dry_run(path: str, provider: str | None = None) -> int:
-    """Runs fixtures through the real pipeline with a mocked model, no Telegram, no network."""
+def live_check(out, exp: dict, image_only: bool) -> tuple[bool, str]:
+    """What a real model must get right; verdicts themselves depend on the search results.
+
+    - free stages (prefilter, dedupe) must match exactly;
+    - a post that should NOT notify must not notify (rejected in triage, rules or judge: all fine);
+    - a post that SHOULD notify must reach the judge under the right watch.
+    """
+    if out.stage == "error":
+        return False, ""
+    if exp["stage"] in ("prefilter", "duplicate") or out.stage in ("prefilter", "duplicate"):
+        return out.stage == exp["stage"], ""
+    if not exp.get("notified"):
+        return not out.notified, ""
+    if image_only and out.stage != "judge":
+        return True, "  [sem foto real na fixture: preço só na imagem]"
+    ok = out.stage == "judge" and (out.watch == exp["watch"] if "watch" in exp else True)
+    return ok, ""
+
+
+def live_pipeline(cfg: AppConfig, storage: Storage, notifier):
+    """Real model backend (Ollama/SearXNG or Claude) without Telegram."""
+    claude = None
+    if cfg.provider == "anthropic":
+        import anthropic
+
+        key = os.environ.get("ANTHROPIC_API_KEY")
+        if not key:
+            raise SystemExit("provider: anthropic exige ANTHROPIC_API_KEY no ambiente")
+        claude = anthropic.AsyncAnthropic(api_key=key, max_retries=4, timeout=180.0)
+    return build_pipeline(cfg, storage, UrlResolver(), notifier, claude=claude)
+
+
+def apply_overrides(cfg: AppConfig, config_path: str | None, model: str | None) -> None:
+    """Live runs over fixtures take backend settings (models, URLs) from config.yaml if present."""
+    if config_path and os.path.exists(config_path):
+        user = load_config(config_path)
+        cfg.local, cfg.models = user.local, user.models
+        if cfg.provider != user.provider:
+            cfg.provider = user.provider
+    if model:
+        cfg.local.triage_model = cfg.local.judge_model = model
+
+
+async def try_message(text: str, config_path: str, model: str | None) -> int:
+    """Runs one pasted message through the real pipeline and prints every step."""
+    from dealwatch.notifier import ConsoleNotifier
+
+    path = config_path if os.path.exists(config_path) else "config.example.yaml"
+    if path != config_path:
+        print(f"{config_path} não existe; usando os interesses de exemplo de {path}\n")
+    cfg = load_config(path)
+    if model:
+        cfg.local.triage_model = cfg.local.judge_model = model
+    setup_logging(os.environ.get("LOG_LEVEL", "INFO"))
+    if cfg.provider == "local" and not await check_ollama(cfg):
+        return 1
+    storage = Storage(":memory:")
+    pipeline = live_pipeline(cfg, storage, ConsoleNotifier())
+    started = time.monotonic()
+    out = await pipeline.process(
+        IncomingMessage(chat="try", msg_id=0, text=text, urls=extract_urls(text))
+    )
+    row = storage.db.execute("SELECT * FROM evaluations ORDER BY id DESC LIMIT 1").fetchone()
+    print(f"\nEtapa: {out.stage} | decisão: {out.decision} | interesse: {out.watch or '-'}")
+    print(f"Motivo: {out.reason}")
+    for title, col in (("Triagem", "triage_json"), ("Julgamento", "judge_json")):
+        if row and row[col]:
+            print(f"\n{title}:\n{json.dumps(json.loads(row[col]), ensure_ascii=False, indent=2)}")
+    print(f"\nTempo total: {time.monotonic() - started:.1f}s")
+    return 0
+
+
+async def dry_run(
+    path: str,
+    provider: str | None = None,
+    live: bool = False,
+    config_path: str | None = None,
+    model: str | None = None,
+) -> int:
+    """Runs fixtures through the real pipeline, no Telegram.
+
+    Default: mocked model, no network. live=True: the real model/search from config.yaml; judge
+    verdicts then depend on the model, so only the stage and the chosen watch are checked.
+    """
     import httpx
 
     from dealwatch.fakes import FakeAnthropic, FakeLocal
@@ -95,20 +193,32 @@ async def dry_run(path: str, provider: str | None = None) -> int:
     setup_logging(os.environ.get("LOG_LEVEL", "WARNING"))
     storage = Storage(":memory:")
     notifier = ConsoleNotifier()
-    resolver = UrlResolver(offline=True)
-    if cfg.provider == "local":
+    if live:
+        apply_overrides(cfg, config_path, model)
+        if provider:
+            cfg.provider = provider
+        if cfg.provider == "local" and not await check_ollama(cfg):
+            return 1
+        claude = None
+        pipeline = live_pipeline(cfg, storage, notifier)
+        backend = cfg.local.triage_model if cfg.provider == "local" else cfg.models.judge
+        print(f"provider: {cfg.provider} (AO VIVO, modelo {backend})", end="\n\n")
+    elif cfg.provider == "local":
         claude = FakeLocal()
         http = httpx.AsyncClient(transport=httpx.MockTransport(claude.handle))
-        pipeline = build_pipeline(cfg, storage, resolver, notifier, http=http)
+        pipeline = build_pipeline(cfg, storage, UrlResolver(offline=True), notifier, http=http)
     else:
         claude = FakeAnthropic()
-        pipeline = build_pipeline(cfg, storage, resolver, notifier, claude=claude)
-    print(f"provider: {cfg.provider}", end="\n\n")
+        pipeline = build_pipeline(cfg, storage, UrlResolver(offline=True), notifier, claude=claude)
+    if not live:
+        print(f"provider: {cfg.provider}", end="\n\n")
 
     failures = 0
     for fx in data["messages"]:
-        claude.next = {"triage": fx.get("mock_triage"), "judge": fx.get("mock_judge")}
-        image = b"\xff\xd8fake-jpeg" if fx.get("image") else None
+        if claude:
+            claude.next = {"triage": fx.get("mock_triage"), "judge": fx.get("mock_judge")}
+        # fixtures carry no real photo; live runs triage those from the caption only
+        image = b"\xff\xd8fake-jpeg" if fx.get("image") and not live else None
 
         async def load(img=image):
             return img
@@ -122,19 +232,27 @@ async def dry_run(path: str, provider: str | None = None) -> int:
             has_image=image is not None,
             load_image=load,
         )
-        before = len(claude.requests)
+        calls_before = storage.db.execute("SELECT COUNT(*) FROM api_calls").fetchone()[0]
+        started = time.monotonic()
         out = await pipeline.process(msg)
-        paid = len(claude.requests) - before
+        elapsed = time.monotonic() - started
+        calls = storage.db.execute("SELECT COUNT(*) FROM api_calls").fetchone()[0] - calls_before
         exp = fx["expect"]
-        ok = out.stage == exp["stage"] and out.notified == exp.get("notified", False)
-        for field in ("decision", "watch"):
-            if field in exp:
-                ok = ok and getattr(out, field) == exp[field]
+        note = ""
+        if live:
+            ok, note = live_check(out, exp, image_only=bool(fx.get("image")))
+        else:
+            ok = out.stage == exp["stage"]
+            ok = ok and (out.watch == exp["watch"] if "watch" in exp else True)
+            ok = ok and out.notified == exp.get("notified", False)
+            ok = ok and (out.decision == exp["decision"] if "decision" in exp else True)
         failures += not ok
+        timing = f" {elapsed:5.1f}s" if live else ""
         print(
             f"{'OK ' if ok else 'ERR'} {fx['id']:<31} stage={out.stage:<9} "
             f"decision={out.decision:<9} interesse={out.watch or '-':<13} "
-            f"aviso={'sim' if out.notified else 'não'} chamadas_modelo={paid}  {out.reason}"
+            f"aviso={'sim' if out.notified else 'não'} chamadas_modelo={calls}{timing}  "
+            f"{out.reason}{note}"
         )
         if not ok:
             print(f"    esperado: {exp}")
@@ -193,10 +311,17 @@ async def run_service(config_path: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="dealwatch", description="Monitor de promoções de TV")
+    parser = argparse.ArgumentParser(
+        prog="dealwatch", description="Monitor de promoções do Telegram"
+    )
     parser.add_argument("command", nargs="?", choices=["run", "login"], default="run")
     parser.add_argument("--config", default=os.environ.get("CONFIG_PATH", "config.yaml"))
     parser.add_argument("--dry-run", metavar="FIXTURES_JSON", help="processa fixtures localmente")
+    parser.add_argument(
+        "--live", action="store_true", help="com --dry-run: usa o modelo de verdade, sem mocks"
+    )
+    parser.add_argument("--try", dest="try_text", metavar="TEXTO", help="testa uma mensagem")
+    parser.add_argument("--model", help="modelo do Ollama para --live/--try (triagem e juiz)")
     parser.add_argument(
         "--provider", choices=["local", "anthropic"], help="sobrescreve o provider no dry-run"
     )
@@ -204,8 +329,12 @@ def main(argv: list[str] | None = None) -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles default to cp1252
 
+    if args.try_text:
+        sys.exit(asyncio.run(try_message(args.try_text, args.config, args.model)))
     if args.dry_run:
-        sys.exit(asyncio.run(dry_run(args.dry_run, args.provider)))
+        sys.exit(
+            asyncio.run(dry_run(args.dry_run, args.provider, args.live, args.config, args.model))
+        )
     if args.command == "login":
         from dealwatch.listener import login
 
