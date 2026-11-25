@@ -89,6 +89,8 @@ async def listen(
     if not await client.is_user_authorized():
         raise SystemExit("Sessão do Telegram não autorizada. Rode o login primeiro (ver README).")
 
+    if any(isinstance(g, int) for g in groups):
+        await client.get_dialogs()  # a fresh session only resolves numeric ids it has seen
     chats = []
     for g in groups:
         try:
