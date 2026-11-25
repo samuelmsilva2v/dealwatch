@@ -1,5 +1,20 @@
 # Copie para config.yaml e ajuste. Valores marcados com TODO são só exemplo.
 
+# local = Ollama + SearXNG nesta máquina (grátis). anthropic = API da Claude (pago, mais preciso).
+provider: local
+
+local:
+  # No Docker estas duas URLs são substituídas por OLLAMA_BASE_URL e SEARXNG_URL do compose.
+  base_url: http://localhost:11434
+  searxng_url: http://localhost:8888
+  triage_model: qwen3-vl:8b   # precisa de visão (ofertas só com imagem)
+  judge_model: qwen3-vl:8b    # mesmo modelo: com 8 GB de VRAM não cabem dois
+  triage_think: false         # triagem rápida
+  judge_think: true           # o juiz raciocina antes de responder
+  num_ctx: 8192
+  keep_alive: 30m             # tempo que o modelo fica carregado na GPU após a última oferta
+  timeout_s: 300
+
 # Grupos/canais a monitorar: @username, link t.me/username ou id numérico (-100...).
 # Sua conta precisa já ser membro dos grupos privados.
 groups:
@@ -29,6 +44,7 @@ keywords:
   - 8k
   - uhd
 
+# Só para provider: anthropic
 models:
   triage: claude-haiku-5-5
   judge: claude-sonnet-5-5

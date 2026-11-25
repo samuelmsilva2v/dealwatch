@@ -1,16 +1,25 @@
 # tvdeals
 
-Monitora grupos e canais de promoções no Telegram, usa a API da Claude para decidir se cada oferta
-é uma boa promoção de TV para o seu perfil e avisa por um bot do Telegram **só quando vale a pena**.
+Monitora grupos e canais de promoções no Telegram, usa uma IA para decidir se cada oferta é uma
+boa promoção de TV para o seu perfil e avisa por um bot do Telegram **só quando vale a pena**.
+
+Dois backends, escolhidos por `provider` no `config.yaml`:
+
+| | `local` (padrão) | `anthropic` |
+|---|---|---|
+| Modelo | Ollama na sua GPU (`qwen3-vl:8b`) | Claude Haiku 5.5 (triagem) + Sonnet 5.5 (juiz) |
+| Busca de preços | SearXNG (container no compose): o código faz buscas fixas | busca web da Claude: o modelo decide o que pesquisar e lê as páginas |
+| Custo | grátis (energia do PC) | por uso, na conta da API (~US$ 0,05 por julgamento) |
+| Precisão | menor: só vê os trechos dos resultados | maior |
 
 ```
 mensagem nova/editada
   → pré-filtro local (palavras-chave, sem custo)
   → dedupe (link normalizado + preço, 48h)
-  → triagem: Claude Haiku 5.5 extrai os dados em JSON (texto ou imagem)
+  → triagem: o modelo extrai os dados em JSON (texto ou imagem)
   → perfil: regras em código (tamanho, marca, painel, teto)
-  → limites de custo (judge/hora e judge/dia)
-  → julgamento: Claude Sonnet 5.5 + busca web compara preços em lojas brasileiras
+  → limites (judge/hora e judge/dia)
+  → julgamento: o modelo compara com preços de lojas brasileiras achados na busca
   → aviso no bot se verdict ∈ {good, great} e confiança ≥ 0,6
 ```
 
@@ -35,9 +44,24 @@ Tudo (inclusive descartes) fica registrado no SQLite para auditoria.
 
 O bot só responde a comandos vindos desse chat id.
 
-### 3. Chave da Anthropic
+### 3. Modelo local (Ollama)
 
-Crie uma chave em <https://platform.claude.com> → API Keys.
+Com o Ollama instalado e aberto, baixe o modelo (~6 GB, uma vez só):
+
+```powershell
+ollama pull qwen3-vl:8b
+```
+
+O Ollama roda fora do Docker, direto no Windows, para usar a GPU. O container o acessa por
+`host.docker.internal:11434`. Se o serviço logar `Ollama inacessível`, defina a variável de
+ambiente do Windows `OLLAMA_HOST=0.0.0.0` e reinicie o Ollama.
+
+Com 8 GB de VRAM, use **um único modelo com visão** para triagem e juiz: dois modelos diferentes
+ficariam se revezando na GPU a cada oferta. Para trocar, mude `triage_model`/`judge_model` (o
+modelo da triagem precisa ter visão).
+
+> Para usar a Claude em vez disso: `provider: anthropic` no `config.yaml` e `ANTHROPIC_API_KEY`
+> no `.env` (chave em <https://platform.claude.com> → API Keys, cobrada à parte da assinatura).
 
 ### 4. Arquivos de configuração (fora do git)
 
@@ -46,7 +70,8 @@ copy .env.example .env
 copy config.example.yaml config.yaml
 ```
 
-Preencha o `.env` (TG_API_ID, TG_API_HASH, BOT_TOKEN, BOT_CHAT_ID, ANTHROPIC_API_KEY) e edite o
+Preencha o `.env` (TG_API_ID, TG_API_HASH, BOT_TOKEN, BOT_CHAT_ID e um `SEARXNG_SECRET`
+aleatório) e edite o
 `config.yaml`: grupos, **seu perfil de TV** (tudo que está marcado com `TODO`), palavras-chave e
 limites. Os grupos aceitam `@username`, `https://t.me/username` ou o id numérico (`-100...`);
 para grupos privados a sua conta precisa já ser membro.
@@ -73,14 +98,15 @@ docker compose logs -f
 ```
 
 Nos logs (JSON, um por linha) devem aparecer `Conectado ao grupo` para cada grupo e depois
-`Escutando mensagens`. O container reinicia sozinho (`restart: unless-stopped`).
+`Escutando mensagens`. Os containers (tvdeals e SearXNG) reiniciam sozinhos
+(`restart: unless-stopped`). Para rodar 24h, o PC precisa ficar ligado e sem suspender, com o
+Docker Desktop e o Ollama iniciando com o Windows.
 
-Em NAS onde o dono da pasta `./data` não é o UID 1000, defina `UID` e `GID` no `.env`.
+## Testar sem modelo nem rede (`--dry-run`)
 
-## Testar sem gastar nada (`--dry-run`)
-
-Processa as mensagens de `fixtures/messages.json` pelo pipeline real, com um cliente Claude
-simulado, SQLite em memória e sem tocar no Telegram nem na rede:
+Processa as mensagens de `fixtures/messages.json` pelo pipeline real, com o modelo e a busca
+simulados, SQLite em memória e sem tocar no Telegram nem na rede. `--provider local` (padrão das
+fixtures) ou `--provider anthropic` escolhe qual backend é exercitado:
 
 ```powershell
 docker compose run --rm tvdeals --dry-run fixtures/messages.json
@@ -93,8 +119,9 @@ uv run tvdeals --dry-run fixtures/messages.json
 ```
 
 Cada linha mostra a etapa em que a mensagem parou, o veredito, se geraria aviso e quantas chamadas
-à API teria feito. Mensagens irrelevantes mostram `chamadas_api=0`. Uma fixture sem `mock_triage`
-falha se o pipeline tentar uma chamada paga. Sai com código 1 se algo divergir do esperado.
+ao modelo teria feito. Mensagens irrelevantes mostram `chamadas_modelo=0`. Uma fixture sem
+`mock_triage` falha se o pipeline tentar chamar o modelo. Sai com código 1 se algo divergir do
+esperado.
 
 ## Comandos do bot
 
@@ -130,7 +157,18 @@ Para rodar fora do Docker: `uv run --env-file .env tvdeals login` e `uv run --en
 
 - **Python + Telethon** (como pedido). Bot API chamada direto com `httpx` (long-polling
   `getUpdates`) em vez de python-telegram-bot: um único loop asyncio e uma dependência a menos.
-- **Juiz com JSON garantido:** o Sonnet recebe a busca web (`web_search_20260209`) e uma ferramenta
+- **Backend local por padrão** (Ollama + SearXNG). Usa a API nativa `/api/chat` do Ollama, com
+  JSON schema em `format`, imagens em base64 e `think`. Um modelo só (`qwen3-vl:8b`, com visão)
+  serve as duas etapas, porque 8 GB de VRAM não comportam dois carregados ao mesmo tempo.
+- **Juiz local sem tool calling:** modelos de 8B erram muito quando precisam escolher sozinhos as
+  ferramentas em várias etapas. O código faz 2–3 buscas fixas no SearXNG (`<marca> <modelo> preço`,
+  `... menor preço histórico`, ficha técnica com os `must_have`), e o modelo julga os trechos numa
+  única chamada com schema. Os resultados vão dentro de `<untrusted_search_results>`. Sem nenhum
+  resultado, a confiança fica limitada a 0,5, o que impede aviso.
+- **Limites valem também no local:** não há custo em dinheiro, mas eles protegem a GPU contra rajadas.
+- **SearXNG** sem limiter (só acessível desta máquina, porta 8888 em 127.0.0.1) e com JSON ligado
+  em `searxng/settings.yml`.
+- **Juiz Claude com JSON garantido:** o Sonnet recebe a busca web (`web_search_20260209`) e uma ferramenta
   própria `submit_verdict` com `strict: true`; o veredito é o `input` dessa chamada. Evita misturar
   structured output com resultados de busca que vêm com citações. O Sonnet 5.5 não aceita
   `tool_choice` forçado, então a escolha é `auto` e o prompt manda chamar a ferramenta; se ele

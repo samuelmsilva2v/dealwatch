@@ -45,32 +45,65 @@ def setup_logging(level: str) -> None:
     logging.getLogger("telethon").setLevel(logging.WARNING)
 
 
-def build_pipeline(cfg: AppConfig, storage: Storage, claude, resolver, notifier):
+def build_pipeline(cfg: AppConfig, storage: Storage, resolver, notifier, claude=None, http=None):
+    """claude: Anthropic client (provider anthropic). http: httpx client for Ollama/SearXNG."""
     from tvdeals.pipeline import Pipeline
 
-    return Pipeline(
-        cfg,
-        storage,
-        resolver,
-        Triager(claude, cfg.models.triage, storage),
-        Judge(claude, cfg.models.judge, storage, cfg.tv_profile),
-        notifier,
-    )
+    if cfg.provider == "local":
+        from tvdeals.local import LocalJudge, LocalTriager, OllamaClient, SearxClient
+
+        ollama = OllamaClient(cfg.local, storage, http)
+        searx = SearxClient(cfg.local.searxng_url, http)
+        triager = LocalTriager(ollama, cfg.local)
+        judge = LocalJudge(ollama, searx, cfg.local, cfg.tv_profile)
+    else:
+        triager = Triager(claude, cfg.models.triage, storage)
+        judge = Judge(claude, cfg.models.judge, storage, cfg.tv_profile)
+    return Pipeline(cfg, storage, resolver, triager, judge, notifier)
 
 
-async def dry_run(path: str) -> int:
-    """Runs fixtures through the real pipeline with a mocked Claude, no Telegram, no network."""
-    from tvdeals.fakes import FakeAnthropic
+async def check_ollama(cfg: AppConfig) -> None:
+    """Warn early (without exiting: Ollama may start later) if the server or models are missing."""
+    import httpx
+
+    try:
+        async with httpx.AsyncClient(timeout=5) as http:
+            tags = (await http.get(cfg.local.base_url.rstrip("/") + "/api/tags")).json()
+    except (httpx.HTTPError, ValueError) as e:
+        log.error(
+            "Ollama inacessível", extra={"fields": {"url": cfg.local.base_url, "error": str(e)}}
+        )
+        return
+    have = {m.get("name") for m in tags.get("models", [])}
+    for model in {cfg.local.triage_model, cfg.local.judge_model}:
+        if model not in have and f"{model}:latest" not in have:
+            log.error("Modelo não baixado no Ollama", extra={"fields": {"model": model}})
+
+
+async def dry_run(path: str, provider: str | None = None) -> int:
+    """Runs fixtures through the real pipeline with a mocked model, no Telegram, no network."""
+    import httpx
+
+    from tvdeals.fakes import FakeAnthropic, FakeLocal
     from tvdeals.notifier import ConsoleNotifier
 
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     cfg = AppConfig.model_validate(data["config"])
+    if provider:
+        cfg.provider = provider
     setup_logging(os.environ.get("LOG_LEVEL", "WARNING"))
     storage = Storage(":memory:")
-    claude = FakeAnthropic()
     notifier = ConsoleNotifier()
-    pipeline = build_pipeline(cfg, storage, claude, UrlResolver(offline=True), notifier)
+    resolver = UrlResolver(offline=True)
+    if cfg.provider == "local":
+        claude = FakeLocal()
+        http = httpx.AsyncClient(transport=httpx.MockTransport(claude.handle))
+        pipeline = build_pipeline(cfg, storage, resolver, notifier, http=http)
+    else:
+        claude = FakeAnthropic()
+        pipeline = build_pipeline(cfg, storage, resolver, notifier, claude=claude)
+    print(f"provider: {cfg.provider}", end="\n\n")
 
     failures = 0
     for fx in data["messages"]:
@@ -100,7 +133,7 @@ async def dry_run(path: str) -> int:
         print(
             f"{'OK ' if ok else 'ERR'} {fx['id']:<28} stage={out.stage:<9} "
             f"decision={out.decision:<11} aviso={'sim' if out.notified else 'não'} "
-            f"chamadas_api={paid}  {out.reason}"
+            f"chamadas_modelo={paid}  {out.reason}"
         )
         if not ok:
             print(f"    esperado: {exp}")
@@ -122,16 +155,24 @@ async def run_service(config_path: str) -> None:
     setup_logging(cfg.log_level)
     secrets = load_secrets()
     storage = Storage(os.environ.get("DB_PATH", "data/tvdeals.db"))
-    claude = anthropic.AsyncAnthropic(
-        api_key=secrets.anthropic_api_key.get_secret_value(), max_retries=4, timeout=180.0
-    )
+    claude = None
+    if cfg.provider == "anthropic":
+        if secrets.anthropic_api_key is None:
+            raise SystemExit("provider: anthropic exige ANTHROPIC_API_KEY no .env")
+        claude = anthropic.AsyncAnthropic(
+            api_key=secrets.anthropic_api_key.get_secret_value(), max_retries=4, timeout=180.0
+        )
+    else:
+        await check_ollama(cfg)
     resolver = UrlResolver()
     bot = TelegramBot(
         secrets.bot_token.get_secret_value(), secrets.bot_chat_id, storage, cfg.limits
     )
-    pipeline = build_pipeline(cfg, storage, claude, resolver, bot)
+    pipeline = build_pipeline(cfg, storage, resolver, bot, claude=claude)
     client = build_client(secrets)
-    log.info("Iniciando tvdeals", extra={"fields": {"groups": len(cfg.groups)}})
+    log.info(
+        "Iniciando tvdeals", extra={"fields": {"groups": len(cfg.groups), "provider": cfg.provider}}
+    )
     try:
         commands = asyncio.create_task(bot.poll_commands())
         await listen(client, cfg.groups, pipeline.process)
@@ -148,12 +189,15 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("command", nargs="?", choices=["run", "login"], default="run")
     parser.add_argument("--config", default=os.environ.get("CONFIG_PATH", "config.yaml"))
     parser.add_argument("--dry-run", metavar="FIXTURES_JSON", help="processa fixtures localmente")
+    parser.add_argument(
+        "--provider", choices=["local", "anthropic"], help="sobrescreve o provider no dry-run"
+    )
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles default to cp1252
 
     if args.dry_run:
-        sys.exit(asyncio.run(dry_run(args.dry_run)))
+        sys.exit(asyncio.run(dry_run(args.dry_run, args.provider)))
     if args.command == "login":
         from tvdeals.listener import login
 

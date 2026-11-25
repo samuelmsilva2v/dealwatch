@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
+import httpx
+
 
 def _usage(inp: int, out: int, searches: int = 0):
     return SimpleNamespace(
@@ -46,3 +48,42 @@ class FakeAnthropic:
         self.requests: list[tuple[str, dict]] = []
         self.messages = _Messages(self, "triage")
         self.beta = SimpleNamespace(messages=_Messages(self, "judge"))
+
+
+class FakeLocal:
+    """httpx MockTransport handler that plays Ollama (/api/chat) and SearXNG (/search)."""
+
+    SEARCH_RESULTS = [
+        {
+            "title": "Smart TV - menor preço",
+            "url": "https://www.zoom.com.br/tv/x",
+            "content": "R$ ...",
+        }
+    ]
+
+    def __init__(self):
+        self.next: dict = {}
+        self.requests: list[tuple[str, dict]] = []
+        self.searches: list[str] = []
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/search":
+            self.searches.append(request.url.params.get("q", ""))
+            return httpx.Response(200, json={"results": self.SEARCH_RESULTS})
+        body = json.loads(request.content)
+        kind = "judge" if "verdict" in body["format"]["properties"] else "triage"
+        self.requests.append((kind, body))
+        data = self.next.get(kind)
+        if data is None:
+            raise AssertionError(f"unexpected {kind} model call for this message")
+        return httpx.Response(
+            200,
+            json={
+                "model": body["model"],
+                "message": {"role": "assistant", "content": json.dumps(data)},
+                "done": True,
+                "prompt_eval_count": 800,
+                "eval_count": 120,
+                "total_duration": 3_000_000_000,
+            },
+        )

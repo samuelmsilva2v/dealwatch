@@ -102,6 +102,10 @@ def parse_triage(response) -> TriageResult:
     text = next((b.text for b in response.content if b.type == "text"), None)
     if text is None:
         raise ValueError(f"triage returned no text (stop_reason={response.stop_reason})")
+    return parse_triage_json(text)
+
+
+def parse_triage_json(text: str) -> TriageResult:
     try:
         return TriageResult.model_validate(json.loads(text))
     except (json.JSONDecodeError, ValidationError) as e:

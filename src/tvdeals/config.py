@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, Field, SecretStr
@@ -31,7 +32,21 @@ class Limits(BaseModel):
     dedupe_hours: float = Field(48, gt=0)
 
 
+class LocalLLM(BaseModel):
+    base_url: str = "http://localhost:11434"
+    triage_model: str = "qwen3-vl:8b"
+    judge_model: str = "qwen3-vl:8b"
+    triage_think: bool | None = False  # None = model default
+    judge_think: bool | None = True
+    num_ctx: int = 8192
+    keep_alive: str = "30m"
+    timeout_s: float = 300
+    searxng_url: str = "http://localhost:8888"
+
+
 class AppConfig(BaseModel):
+    provider: Literal["local", "anthropic"] = "local"
+    local: LocalLLM = LocalLLM()
     groups: list[str | int] = []
     tv_profile: TvProfile = TvProfile()
     keywords: list[str] = []
@@ -46,12 +61,18 @@ class Secrets(BaseModel):
     tg_session_path: str = "data/tvdeals"
     bot_token: SecretStr
     bot_chat_id: int
-    anthropic_api_key: SecretStr
+    anthropic_api_key: SecretStr | None = None  # only for provider: anthropic
 
 
 def load_config(path: str | Path) -> AppConfig:
     with open(path, encoding="utf-8") as f:
-        return AppConfig.model_validate(yaml.safe_load(f) or {})
+        cfg = AppConfig.model_validate(yaml.safe_load(f) or {})
+    # docker-compose points these at the host/containers; config.yaml keeps the local-run values
+    if url := os.environ.get("OLLAMA_BASE_URL"):
+        cfg.local.base_url = url
+    if url := os.environ.get("SEARXNG_URL"):
+        cfg.local.searxng_url = url
+    return cfg
 
 
 def load_secrets(env: dict[str, str] | None = None) -> Secrets:

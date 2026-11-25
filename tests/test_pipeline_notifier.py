@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from tvdeals.config import AppConfig, Limits
 from tvdeals.dedupe import UrlResolver
 from tvdeals.fakes import FakeAnthropic
@@ -15,8 +17,9 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "messages.json"
 DATA = json.loads(FIXTURES.read_text(encoding="utf-8"))
 
 
-async def test_dry_run_fixtures_match_expectations(capsys):
-    assert await dry_run(str(FIXTURES)) == 0
+@pytest.mark.parametrize("provider", ["local", "anthropic"])
+async def test_dry_run_fixtures_match_expectations(capsys, provider):
+    assert await dry_run(str(FIXTURES), provider) == 0
     assert "13/13 conforme esperado" in capsys.readouterr().out
 
 
@@ -24,9 +27,9 @@ def make_pipeline():
     storage = Storage()
     claude = FakeAnthropic()
     notifier = ConsoleNotifier()
-    cfg = AppConfig.model_validate(DATA["config"])
+    cfg = AppConfig.model_validate({**DATA["config"], "provider": "anthropic"})
     return (
-        build_pipeline(cfg, storage, claude, UrlResolver(offline=True), notifier),
+        build_pipeline(cfg, storage, UrlResolver(offline=True), notifier, claude=claude),
         claude,
         storage,
     )

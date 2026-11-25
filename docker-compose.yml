@@ -3,6 +3,8 @@ services:
     build: .
     image: tvdeals:latest
     restart: unless-stopped
+    depends_on:
+      - searxng
     # Non-root; set UID/GID in your shell or .env to match the owner of ./data on the host
     user: "${UID:-1000}:${GID:-1000}"
     env_file:
@@ -12,11 +14,29 @@ services:
       TG_SESSION_PATH: /data/tvdeals
       DB_PATH: /data/tvdeals.db
       CONFIG_PATH: /config/config.yaml
+      # Ollama runs on the host (outside Docker) to use the GPU directly
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      SEARXNG_URL: http://searxng:8080
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./data:/data
       - ./config.yaml:/config/config.yaml:ro
-    logging:
+    logging: &logging
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
+
+  searxng:
+    # shortcut: floating tag; pin a dated tag from Docker Hub if an update ever breaks the JSON API
+    image: searxng/searxng:latest
+    restart: unless-stopped
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:-change-me}
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+    # Exposed only on this machine, for `uv run` outside Docker and for debugging
+    ports:
+      - "127.0.0.1:8888:8080"
+    logging: *logging
