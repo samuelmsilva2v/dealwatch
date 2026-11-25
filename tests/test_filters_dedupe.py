@@ -130,3 +130,12 @@ def test_listener_collects_text_entity_and_button_urls():
         "https://amzn.to/hidden",
         "https://sho.rt/btn",
     ]
+
+
+def test_login_prompt_rejects_bot_token(monkeypatch, capsys):
+    from dealwatch.listener import ask_phone
+
+    answers = iter(["123456:ABC-token", " +5521999999999 "])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    assert ask_phone() == "+5521999999999"
+    assert "token de bot" in capsys.readouterr().out

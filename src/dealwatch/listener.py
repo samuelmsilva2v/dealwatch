@@ -74,10 +74,24 @@ def build_client(secrets: Secrets) -> TelegramClient:
     )
 
 
+def ask_phone() -> str:
+    # Telethon's start() treats any value with ":" as a bot token; bots cannot read channels
+    while True:
+        value = input("Telefone da SUA conta, com DDI (ex.: +5521999999999): ").strip()
+        if ":" not in value:
+            return value
+        print("Isso é um token de bot. O login é com o seu número de telefone.")
+
+
 async def login(secrets: Secrets) -> None:
     """Interactive first login: asks phone, code and 2FA password in the terminal."""
     client = build_client(secrets)
-    await client.start()
+    await client.connect()
+    if await client.is_user_authorized() and (await client.get_me()).bot:
+        print("A sessão atual é do bot, não da sua conta; descartando para refazer o login.")
+        await client.log_out()  # also deletes the session file
+        client = build_client(secrets)
+    await client.start(phone=ask_phone)
     me = await client.get_me()
     print(f"Sessão criada para {me.first_name} (id {me.id}) em {secrets.tg_session_path}.session")
     await client.disconnect()
@@ -91,6 +105,8 @@ async def listen(
     await client.connect()
     if not await client.is_user_authorized():
         raise SystemExit("Sessão do Telegram não autorizada. Rode o login primeiro (ver README).")
+    if (await client.get_me()).bot:
+        raise SystemExit("A sessão é de um bot, que não lê canais. Refaça o login (telefone).")
 
     if any(isinstance(g, int) for g in groups):
         await client.get_dialogs()  # a fresh session only resolves numeric ids it has seen
