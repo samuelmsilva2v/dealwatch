@@ -1,0 +1,22 @@
+services:
+  tvdeals:
+    build: .
+    image: tvdeals:latest
+    restart: unless-stopped
+    # Non-root; set UID/GID in your shell or .env to match the owner of ./data on the host
+    user: "${UID:-1000}:${GID:-1000}"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TG_SESSION_PATH: /data/tvdeals
+      DB_PATH: /data/tvdeals.db
+      CONFIG_PATH: /config/config.yaml
+    volumes:
+      - ./data:/data
+      - ./config.yaml:/config/config.yaml:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
