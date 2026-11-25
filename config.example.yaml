@@ -1,0 +1,42 @@
+# Copie para config.yaml e ajuste. Valores marcados com TODO são só exemplo.
+
+# Grupos/canais a monitorar: @username, link t.me/username ou id numérico (-100...).
+# Sua conta precisa já ser membro dos grupos privados.
+groups:
+  - "@TODO_canal_de_promocoes"
+
+tv_profile:
+  sizes_inches: [55, 65]          # TODO: tamanhos aceitos (vazio = qualquer)
+  panel_types: [OLED, QLED]       # TODO: tipos de painel aceitos (vazio = qualquer)
+  brands_allow: []                # TODO: se preenchido, só essas marcas
+  brands_block: []                # TODO: marcas que nunca quero
+  max_price_brl: 5000             # TODO: teto em reais
+  must_have: [HDMI 2.1, 120Hz]    # TODO: requisitos verificados pelo juiz
+  notes: ""                       # TODO: observações livres para o juiz
+
+# Pré-filtro local (sem custo). Comparação sem acento e sem maiúsculas.
+keywords:
+  - tv
+  - smart tv
+  - televisor
+  - televisao
+  - polegadas
+  - oled
+  - qled
+  - neo qled
+  - mini led
+  - 4k
+  - 8k
+  - uhd
+
+models:
+  triage: claude-haiku-5-5
+  judge: claude-sonnet-5-5
+
+limits:
+  judge_per_hour: 20
+  judge_per_day: 100
+  min_confidence: 0.6
+  dedupe_hours: 48
+
+log_level: INFO

@@ -1,0 +1,79 @@
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from tvdeals.config import load_config, load_secrets
+from tvdeals.storage import Storage
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class Clock:
+    def __init__(self, t: float = 1_750_000_000.0):
+        self.t = t
+
+    def __call__(self) -> float:
+        return self.t
+
+
+def test_example_config_loads():
+    cfg = load_config(ROOT / "config.example.yaml")
+    assert cfg.models.triage == "claude-haiku-5-5"
+    assert cfg.limits.judge_per_hour == 20 and cfg.limits.judge_per_day == 100
+    assert "oled" in cfg.keywords
+
+
+def test_secrets_from_env_and_missing():
+    env = {
+        "TG_API_ID": "123",
+        "TG_API_HASH": "h",
+        "BOT_TOKEN": "t",
+        "BOT_CHAT_ID": "42",
+        "ANTHROPIC_API_KEY": "sk-secret-xyz",
+    }
+    s = load_secrets(env)
+    assert s.tg_api_id == 123 and s.bot_chat_id == 42
+    assert "sk-secret-xyz" not in repr(s)  # secrets never printed
+    with pytest.raises(ValidationError):
+        load_secrets({"TG_API_ID": "1"})
+
+
+def test_dedupe_window_and_price_change():
+    clock = Clock()
+    st = Storage(clock=clock)
+    assert not st.is_duplicate("k", 100.0, 48)
+    st.mark_seen("k", 100.0)
+    assert st.is_duplicate("k", 100.0, 48)
+    assert not st.is_duplicate("k", 90.0, 48)  # price changed
+    clock.t += 49 * 3600
+    assert not st.is_duplicate("k", 100.0, 48)  # window expired
+    st.mark_seen("k", 100.0)
+    st.forget("k")
+    assert not st.is_duplicate("k", 100.0, 48)
+
+
+def test_counters_and_last():
+    st = Storage(clock=Clock())
+    st.log_evaluation(stage="prefilter", decision="discarded")
+    st.log_evaluation(stage="judge", decision="bad", text="TV ruim")
+    st.log_evaluation(stage="judge", decision="great", notified=True)
+    st.log_api_call(
+        purpose="judge", model="m", input_tokens=10, output_tokens=5, web_searches=1, cost_usd=0.02
+    )
+    c = st.day_counters()
+    assert c["stages"] == {"prefilter": 1, "judge": 2}
+    assert c["notified"] == 1
+    assert c["cost_usd"] == pytest.approx(0.02)
+    assert st.judge_calls_since(3600) == 1 and st.judge_calls_today() == 1
+    last = st.last_evaluations()
+    assert [r["decision"] for r in last] == ["great", "bad"]  # prefilter discards excluded
+
+
+def test_pause_state():
+    st = Storage()
+    assert not st.is_paused()
+    st.set_paused(True)
+    assert st.is_paused()
+    st.set_paused(False)
+    assert not st.is_paused()
