@@ -5,13 +5,14 @@ import pytest
 
 from dealwatch.config import LocalLLM, Watch, load_config
 from dealwatch.fakes import FakeLocal
-from dealwatch.judge import JudgeError
+from dealwatch.judge import JudgeError, Verdict
 from dealwatch.local import (
     LocalJudge,
     LocalTriager,
     OllamaClient,
     SearxClient,
     build_judge_prompt,
+    reconcile,
     search_queries,
 )
 from dealwatch.storage import Storage
@@ -207,3 +208,12 @@ def test_env_overrides_urls(tmp_path, monkeypatch):
     cfg = load_config(cfg_file)
     assert cfg.local.base_url == "http://host.docker.internal:11434"
     assert cfg.local.searxng_url == "http://searxng:8080"
+
+
+def test_reconcile_caps_verdict_by_real_saving():
+    v = reconcile(Verdict(**{**VERDICT, "verdict": "good", "reference_price_brl": 2899.0}), 2899.0)
+    assert v.verdict == "ok" and v.savings_pct == 0 and "Economia de só 0%" in v.caveats
+    v = reconcile(Verdict(**{**VERDICT, "reference_price_brl": None}), 2899.0)
+    assert v.verdict == "ok" and "Sem preço de referência" in v.caveats
+    v = reconcile(Verdict(**{**VERDICT, "savings_pct": 99.0}), 4299.0)  # 5200 -> 17%, not 99%
+    assert v.verdict == "great" and v.savings_pct == 17.3

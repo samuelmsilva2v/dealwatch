@@ -43,6 +43,13 @@ def strip_tracking(url: str) -> str:
     return urlunsplit(("https", host, path, urlencode(query), ""))
 
 
+def _site(host: str | None) -> str:
+    # shortcut: "registrable domain" by label count (com.br, co.uk); use a PSL if it misfires
+    labels = (host or "").lower().split(".")
+    n = 3 if len(labels) > 2 and len(labels[-2]) <= 3 else 2
+    return ".".join(labels[-n:])
+
+
 def _is_public_host(host: str) -> bool:
     try:
         infos = socket.getaddrinfo(host, None)
@@ -89,7 +96,11 @@ class UrlResolver:
                         resp = r
                 if not resp.is_redirect or "location" not in resp.headers:
                     break
-                current = urljoin(current, resp.headers["location"])
+                target = urljoin(current, resp.headers["location"])
+                # shorteners leave their own site; a same-site hop is a bot check/login wall
+                if _site(urlsplit(target).hostname) == _site(parts.hostname):
+                    break
+                current = target
         except httpx.HTTPError as e:
             log.info("url_resolve_failed", extra={"fields": {"url": current, "error": str(e)}})
         return strip_tracking(current)

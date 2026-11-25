@@ -96,6 +96,8 @@ async def test_resolver_follows_redirects_and_blocks_private(monkeypatch):
             return httpx.Response(301, headers={"location": "https://loja.com/tv?utm_source=tg"})
         if request.url.host == "evil.com":
             return httpx.Response(302, headers={"location": "http://127.0.0.1/admin"})
+        if request.url.host == "produto.loja.com.br":  # anti-bot wall on the same site
+            return httpx.Response(302, headers={"location": "https://www.loja.com.br/gz/check"})
         return httpx.Response(200)
 
     monkeypatch.setattr(d, "_is_public_host", lambda h: h not in {"127.0.0.1", "localhost"})
@@ -104,6 +106,7 @@ async def test_resolver_follows_redirects_and_blocks_private(monkeypatch):
     assert await r.resolve("https://sho.rt/x") == "https://loja.com/tv"
     # redirect into a private address is not followed further (kept as-is, never requested)
     assert await r.resolve("https://evil.com/x") == "https://127.0.0.1/admin"
+    assert await r.resolve("https://produto.loja.com.br/tv") == "https://produto.loja.com.br/tv"
     await r.aclose()
 
 

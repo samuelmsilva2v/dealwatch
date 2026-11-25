@@ -168,6 +168,9 @@ original price looks inflated, whether the seller is trustworthy, and the watch 
 {RUBRIC}
 confidence: how well the search results confirm the facts. If the results do not show prices
 for this exact product, confidence must be at most 0.5. Do not invent prices you did not see.
+reference_price_brl: the typical price of this product at other stores, taken from the search
+results; never the deal's own price. Fitting the buyer's price range is not a reason: the range
+only filters, it says nothing about whether the price is low.
 
 Answer only with the JSON object. reasons (max 4) and caveats must be short, in Brazilian
 Portuguese."""
@@ -251,4 +254,22 @@ class LocalJudge:
         if not results:  # nothing to verify against: never trust a "great" from model memory
             verdict.confidence = min(verdict.confidence, 0.5)
             verdict.caveats.append("Sem resultados de busca; preço não verificado")
-        return verdict
+        return reconcile(verdict, t.price_brl)
+
+
+VERDICT_ORDER = ["bad", "ok", "good", "great"]
+
+
+def reconcile(v: Verdict, price: float | None) -> Verdict:
+    """8B judges call a price "good" with no saving and get the arithmetic wrong: recompute the
+    saving from the model's own reference price and cap the verdict by the rubric."""
+    if v.reference_price_brl and price:
+        v.savings_pct = round((v.reference_price_brl - price) / v.reference_price_brl * 100, 1)
+    saving = v.savings_pct if v.reference_price_brl else None
+    cap = "ok" if saving is None or saving < 5 else "good" if saving < 12 else "great"
+    if VERDICT_ORDER.index(v.verdict) > VERDICT_ORDER.index(cap):
+        v.verdict = cap
+        v.caveats.append(
+            "Sem preço de referência" if saving is None else f"Economia de só {saving:.0f}%"
+        )
+    return v
