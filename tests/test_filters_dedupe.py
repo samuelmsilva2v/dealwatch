@@ -1,0 +1,118 @@
+import pytest
+
+from tvdeals.dedupe import UrlResolver, dedupe_key, normalize_text, strip_tracking
+from tvdeals.filters import compile_keywords, extract_price, extract_urls, prefilter
+
+KW = compile_keywords(["tv", "smart tv", "polegadas", "oled", "qled", "4k", "televisao"])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '🔥 Smart TV LG OLED 55" C4 por R$ 4.299',
+        "Televisão Samsung 65 polegadas Crystal",
+        "Samsung QN90D 65'' Neo QLED",
+        "Monitor? Não, é TV 4K 50 pol",
+        "LG 55 pol UHD",  # size pattern alone is enough
+    ],
+)
+def test_prefilter_matches_tv_posts(text):
+    assert prefilter(text, KW)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Air fryer Mondial 4L por R$ 299",
+        "Fralda Pampers tamanho G",
+        "Cupom de 10% no app https://loja.com/tv-promo?ref=x",  # keyword only inside URL
+        "Cafeteira Nespresso Inissia",
+        "",
+    ],
+)
+def test_prefilter_rejects_irrelevant(text):
+    assert not prefilter(text, KW)
+
+
+def test_prefilter_word_boundary():
+    assert not prefilter("Teclado Tvoz gamer", KW)
+    assert not prefilter("Kit atividades criativas", KW)  # 'tv' inside 'atividades' no
+
+
+def test_extract_price():
+    assert extract_price("De R$ 5.999,00 por R$ 4.299,90 à vista") == 4299.90
+    assert extract_price("R$3499 no pix ou 10x de R$ 379,90") == 3499.0
+    assert extract_price("cupom de R$ 50 off") is None
+    assert extract_price("sem preço") is None
+
+
+def test_extract_urls_strips_punctuation():
+    assert extract_urls("veja: https://amzn.to/abc123. corre!") == ["https://amzn.to/abc123"]
+
+
+def test_strip_tracking():
+    assert (
+        strip_tracking(
+            "http://www.Magazineluiza.com.br/tv/p/123/?utm_source=x&seller=magalu&fbclid=1"
+        )
+        == "https://magazineluiza.com.br/tv/p/123?seller=magalu"
+    )
+    a = strip_tracking(
+        "https://www.amazon.com.br/LG-OLED55C4/dp/B0CXYZ1234/ref=sr_1?tag=abc-20&th=1"
+    )
+    b = strip_tracking("https://amazon.com.br/gp/product/B0CXYZ1234?psc=1")
+    assert a == b == "https://amazon.com.br/dp/B0CXYZ1234"
+
+
+def test_dedupe_key_url_vs_text():
+    assert dedupe_key("https://x.com/a", "texto A") == dedupe_key("https://x.com/a", "texto B")
+    assert dedupe_key(None, "TV  LG 55!! https://a.com") == dedupe_key(None, "tv lg 55")
+    assert normalize_text('Televisão  LG, 55"') == "televisao lg 55"
+
+
+async def test_offline_resolver_only_normalizes():
+    r = UrlResolver(offline=True)
+    assert await r.resolve("https://loja.com/p?utm_campaign=x") == "https://loja.com/p"
+
+
+async def test_resolver_follows_redirects_and_blocks_private(monkeypatch):
+    import httpx
+
+    import tvdeals.dedupe as d
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "sho.rt":
+            return httpx.Response(301, headers={"location": "https://loja.com/tv?utm_source=tg"})
+        if request.url.host == "evil.com":
+            return httpx.Response(302, headers={"location": "http://127.0.0.1/admin"})
+        return httpx.Response(200)
+
+    monkeypatch.setattr(d, "_is_public_host", lambda h: h not in {"127.0.0.1", "localhost"})
+    r = UrlResolver()
+    r.client = httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False)
+    assert await r.resolve("https://sho.rt/x") == "https://loja.com/tv"
+    # redirect into a private address is not followed further (kept as-is, never requested)
+    assert await r.resolve("https://evil.com/x") == "https://127.0.0.1/admin"
+    await r.aclose()
+
+
+def test_listener_collects_text_entity_and_button_urls():
+    from types import SimpleNamespace
+
+    from telethon.tl.types import MessageEntityTextUrl
+
+    from tvdeals.listener import message_urls
+
+    ent = MessageEntityTextUrl(offset=0, length=4, url="https://amzn.to/hidden")
+    button = SimpleNamespace(url="https://sho.rt/btn")
+    msg = SimpleNamespace(
+        message="Pegue https://loja.com/a aqui",
+        entities=[ent],
+        get_entities_text=lambda: [(ent, "Pegue")],
+        reply_markup=SimpleNamespace(rows=[SimpleNamespace(buttons=[button])]),
+    )
+    assert message_urls(msg) == [
+        "https://loja.com/a",
+        "https://amzn.to/hidden",
+        "https://sho.rt/btn",
+    ]
