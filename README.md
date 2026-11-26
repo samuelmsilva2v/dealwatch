@@ -223,8 +223,13 @@ um modelo que entra em loop gera um erro registrado, em vez de travar o serviço
 
 ## Auditoria
 
+Tudo fica em `data/dealwatch.db` (SQLite). Para navegar, use o
+[DB Browser for SQLite](https://sqlitebrowser.org) (`winget install DBBrowserForSQLite.DBBrowserForSQLite`)
+e abra sempre em **File → Open Database Read Only**, para não disputar o arquivo com o serviço.
+Pela linha de comando, sem instalar nada:
+
 ```powershell
-sqlite3 data/dealwatch.db "select datetime(ts,'unixepoch','localtime'), stage, decision, reason from evaluations order by id desc limit 20"
+uv run python -c "import sqlite3; [print(r) for r in sqlite3.connect('data/dealwatch.db').execute(\"select datetime(ts,'unixepoch','localtime'), stage, decision, reason from evaluations order by id desc limit 20\")]"
 ```
 
 Tabelas: `evaluations` (cada mensagem e onde parou, com o JSON da triagem e do julgamento),
@@ -272,6 +277,10 @@ Para rodar fora do Docker: `uv run --env-file .env dealwatch login` e `uv run --
 - **Links `meli.la` de afiliado:** todos levam à mesma vitrine do canal
   (`mercadolivre.com.br/social/<afiliado>`), e o produto só aparece num `ref` criptografado.
   Nesses casos, o aviso usa o link original do post e o dedupe usa o texto, não o endereço.
+- **SQLite sem WAL:** o banco fica numa pasta do Windows montada no container e também é aberto
+  pelo Windows (DB Browser). O arquivo de memória compartilhada do WAL (`-shm`) não funciona entre
+  os dois e derrubava o serviço com `disk I/O error`. O journal tradicional não tem esse arquivo;
+  o serviço é um processo só, então a concorrência do WAL não fazia falta.
 - **Limites valem também no local:** não há custo em dinheiro, mas eles protegem a GPU contra rajadas.
 - **SearXNG** sem limiter (só acessível desta máquina, porta 8888 em 127.0.0.1) e com JSON ligado
   em `searxng/settings.yml`.

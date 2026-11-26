@@ -58,9 +58,12 @@ class Storage:
     def __init__(self, path: str = ":memory:", clock=time.time):
         if path != ":memory:":
             os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-        self.db = sqlite3.connect(path, isolation_level=None)  # autocommit
+        # autocommit; waits (instead of failing) while a viewer on the host holds a read lock
+        self.db = sqlite3.connect(path, isolation_level=None, timeout=15)
         self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA journal_mode=WAL")
+        # Not WAL: its shared-memory file breaks when the DB sits on a Windows folder mounted into
+        # Docker and is also opened from Windows (DB Browser) -> "disk I/O error" at startup.
+        self.db.execute("PRAGMA journal_mode=DELETE")
         self.db.executescript(SCHEMA)
         self.clock = clock
 
