@@ -17,7 +17,12 @@ from dealwatch.triage import TriageResult, brl
 
 log = logging.getLogger(__name__)
 
-VERDICT_LABEL = {"great": "🔥 Ótima", "good": "✅ Boa", "ok": "😐 Ok", "bad": "❌ Ruim"}
+HEADLINE = {
+    "great": "🔥 Promoção de verdade: ótima",
+    "good": "✅ Promoção de verdade: boa",
+    "ok": "🟡 Não é promoção: preço de mercado",
+    "bad": "❌ Oferta ruim",
+}
 
 
 def format_deal(t: TriageResult, v: Verdict, watch: Watch) -> str:
@@ -25,15 +30,21 @@ def format_deal(t: TriageResult, v: Verdict, watch: Watch) -> str:
     title = t.product or " ".join(x for x in (t.brand, t.model) if x) or watch.name
     model = f" ({e(t.model)})" if t.model and t.model not in title else ""
     lines = [
-        f"<b>{VERDICT_LABEL[v.verdict]} promoção</b> · {e(watch.name)} "
-        f"(confiança {v.confidence:.0%})",
+        f"<b>{HEADLINE[v.verdict]}</b> · {e(watch.name)} (confiança {v.confidence:.0%})",
         f"🛍️ {e(title)}{model}",
     ]
+    if v.verdict == "ok":
+        lines.insert(
+            1,
+            "<i>Preço justo, não abaixo do mercado. Avisado porque o interesse aceita "
+            "ofertas ok (min_verdict: ok).</i>",
+        )
     if t.specs:
         lines.append("📋 " + e(" · ".join(t.specs[:6])))
     lines.append(f"💰 <b>{brl(t.price_brl)}</b> em {e(t.store or 'loja não informada')}")
     if v.reference_price_brl:
-        saving = f" ({v.savings_pct:.0f}% abaixo)" if v.savings_pct is not None else ""
+        pct = v.savings_pct
+        saving = "" if pct is None else f" ({abs(pct):.0f}% {'abaixo' if pct >= 0 else 'acima'})"
         lines.append(f"📉 Referência: {brl(v.reference_price_brl)}{saving}")
     if t.coupon:
         lines.append(f"🏷️ Cupom: <code>{e(t.coupon)}</code>")

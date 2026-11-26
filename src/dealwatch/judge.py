@@ -131,8 +131,12 @@ def find_verdict(response) -> Verdict | None:
     return None
 
 
-def should_notify(v: Verdict, limits: Limits) -> bool:
-    return v.verdict in ("great", "good") and v.confidence >= limits.min_confidence
+VERDICT_RANK = {"bad": 0, "ok": 1, "good": 2, "great": 3}
+
+
+def should_notify(v: Verdict, limits: Limits, watch: Watch) -> bool:
+    good_enough = VERDICT_RANK[v.verdict] >= VERDICT_RANK[watch.min_verdict]
+    return good_enough and v.confidence >= limits.min_confidence
 
 
 def over_limit(storage: Storage, limits: Limits) -> str | None:

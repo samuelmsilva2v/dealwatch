@@ -36,6 +36,8 @@ groups:
 #   min_price_brl  abaixo disso é acessório/peça (ex.: "suporte para TV")
 #   max_price_brl  teto
 #   notes          qualquer observação para o juiz
+#   min_verdict    a partir de qual veredito avisar: good (padrão), great, ou ok para receber
+#                  também preço de mercado, com o aviso marcado "Não é promoção"
 watches:
   - name: TV OLED/QLED                       # TODO: exemplo
     description: Smart TV OLED ou QLED para a sala

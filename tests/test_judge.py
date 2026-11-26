@@ -101,7 +101,17 @@ def test_find_verdict_validates():
 )  # fmt: skip
 def test_should_notify(verdict, conf, notify):
     v = Verdict(**{**VERDICT, "verdict": verdict, "confidence": conf})
-    assert should_notify(v, Limits()) is notify
+    assert should_notify(v, Limits(), Watch(name="W", keywords=["w"])) is notify
+
+
+@pytest.mark.parametrize(
+    ("verdict", "conf", "notify"),
+    [("ok", 0.7, True), ("ok", 0.5, False), ("bad", 1.0, False)],
+)  # fmt: skip
+def test_watch_can_ask_for_fair_prices(verdict, conf, notify):
+    v = Verdict(**{**VERDICT, "verdict": verdict, "confidence": conf})
+    watch = Watch(name="W", keywords=["w"], min_verdict="ok")
+    assert should_notify(v, Limits(), watch) is notify
 
 
 def test_over_limit():

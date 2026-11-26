@@ -22,6 +22,8 @@ class Watch(BaseModel):
     min_price_brl: float | None = None  # filters accessories/parts posted with the same words
     max_price_brl: float | None = None
     notes: str = ""
+    # lowest verdict that notifies; "ok" also reports fair (market) prices, labelled as not a deal
+    min_verdict: Literal["great", "good", "ok"] = "good"
 
 
 class Models(BaseModel):

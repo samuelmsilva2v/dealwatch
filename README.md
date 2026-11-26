@@ -259,6 +259,9 @@ Para rodar fora do Docker: `uv run --env-file .env dealwatch login` e `uv run --
   `... menor preço histórico`, ficha técnica com os requisitos), e o modelo julga os trechos numa
   única chamada com schema. Os resultados vão dentro de `<untrusted_search_results>`. Sem nenhum
   resultado, a confiança fica limitada a 0,5, o que impede aviso.
+- **`min_verdict` por interesse:** o juiz responde "é uma promoção de verdade?". Quem está
+  pronto para comprar também quer saber de preço justo; com `min_verdict: ok` esses avisos chegam,
+  mas o título diz "Não é promoção: preço de mercado", separado de "Promoção de verdade".
 - **Veredito local conferido em código:** o `qwen3:8b` chamava de "boa" uma oferta só porque o preço
   cabia na faixa do interesse, com referência igual ao próprio preço. O código recalcula a economia a
   partir do `reference_price_brl` e limita o veredito pela rubrica: abaixo de 5% de economia (ou sem

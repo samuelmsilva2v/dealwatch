@@ -104,7 +104,7 @@ class Pipeline:
                 return done(Outcome("limit", "skipped", limit, watch=watch.name))
 
             verdict = await self.judge.run(triage, msg.text, watch)
-            notify = should_notify(verdict, self.cfg.limits)
+            notify = should_notify(verdict, self.cfg.limits, watch)
             if notify:
                 await self.notifier.send(format_deal(triage, verdict, watch))
             reason = "; ".join(verdict.reasons[:2]) + f" (confiança {verdict.confidence:.2f})"

@@ -165,3 +165,15 @@ async def test_affiliate_showcase_link_is_not_used():
     assert (await pipe.process(first)).notified
     assert (await pipe.process(other)).stage != "duplicate"  # same showcase, same price
     assert 'href="https://meli.la/AAA"' in pipe.notifier.sent[0]
+
+
+def test_fair_price_notice_says_it_is_not_a_deal():
+    t = TriageResult(is_deal=True, product="TV Philips 50", price_brl=1719.0)
+    v = Verdict(verdict="ok", confidence=0.7, reasons=[], reference_price_brl=1700.0,
+                savings_pct=-1.1)  # fmt: skip
+    msg = format_deal(t, v, Watch(name="TV", keywords=["tv"], min_verdict="ok"))
+    assert "Não é promoção" in msg and "1% acima" in msg
+    great = format_deal(
+        t, Verdict(verdict="great", confidence=0.9, reasons=[]), Watch(name="TV", keywords=["tv"])
+    )
+    assert "Promoção de verdade" in great and "Não é promoção" not in great
