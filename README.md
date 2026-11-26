@@ -264,6 +264,12 @@ Para rodar fora do Docker: `uv run --env-file .env dealwatch login` e `uv run --
   `... menor preço histórico`, ficha técnica com os requisitos), e o modelo julga os trechos numa
   única chamada com schema. Os resultados vão dentro de `<untrusted_search_results>`. Sem nenhum
   resultado, a confiança fica limitada a 0,5, o que impede aviso.
+- **Dedupe também por produto:** canais diferentes postam o mesmo produto com texto, link e
+  preço levemente diferentes, e o dedupe por link/texto não pega. Depois da triagem, se a mesma
+  marca + código de modelo (ex.: `P7L` = `50P7L`, um termina com o outro) já foi julgada para o
+  mesmo interesse nas últimas 48h, a mensagem é marcada como repetida, a menos que o preço tenha
+  caído pelo menos 2%. Sem isso, cada repost ia ao juiz, e buscas diferentes davam vereditos
+  diferentes para o mesmo produto. Posts sem código de modelo continuam só no dedupe por link/texto.
 - **`min_verdict` por interesse:** o juiz responde "é uma promoção de verdade?". Quem está
   pronto para comprar também quer saber de preço justo; com `min_verdict: ok` esses avisos chegam,
   mas o título diz "Não é promoção: preço de mercado", separado de "Promoção de verdade".

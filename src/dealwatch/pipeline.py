@@ -7,14 +7,31 @@ from dataclasses import dataclass
 
 from dealwatch.config import AppConfig
 from dealwatch.dedupe import UrlResolver, dedupe_key, is_landing_page
-from dealwatch.filters import Prefilter, extract_price
+from dealwatch.filters import Prefilter, extract_price, normalize
 from dealwatch.judge import Judge, over_limit, should_notify
 from dealwatch.listener import IncomingMessage
 from dealwatch.notifier import format_deal
 from dealwatch.storage import Storage
-from dealwatch.triage import Triager, profile_matches
+from dealwatch.triage import Triager, TriageResult, brl, profile_matches
 
 log = logging.getLogger(__name__)
+
+
+PRICE_DROP = 0.02  # a repost of a judged product is judged again only if at least 2% cheaper
+
+
+def product_key(t: TriageResult) -> tuple[str, str] | None:
+    """(brand, model code) when the post names a real model code, else None."""
+
+    def squash(s: str | None) -> str:
+        return "".join(c for c in normalize(s or "") if c.isalnum())
+
+    if len((t.model or "").split()) != 1:  # a code is one token; '55" QLED UHD' is a description
+        return None
+    brand = squash(t.brand)
+    model = squash(t.model).replace("4k", "").replace("8k", "")  # 'model: 50" 4K' is no code
+    has_code = any(c.isdigit() for c in model) and any(c.isalpha() for c in model)
+    return (brand, model) if brand and len(model) >= 3 and has_code else None
 
 
 @dataclass
@@ -48,6 +65,7 @@ class Pipeline:
         """Never raises: one bad message must not take the service down."""
         ctx = {"chat": msg.chat, "msg_id": msg.msg_id, "edited": msg.edited}
         key = None
+        product_row = None
         url = None
         triage = None
 
@@ -99,10 +117,18 @@ class Pipeline:
             ok, why = profile_matches(triage, watch)
             if not ok:
                 return done(Outcome("profile", "mismatch", why, watch=watch.name))
+            pkey = product_key(triage)
+            if pkey and triage.price_brl is not None:
+                prev = self.storage.judged_price(watch.name, *pkey, self.cfg.limits.dedupe_hours)
+                if prev is not None and triage.price_brl > prev * (1 - PRICE_DROP):
+                    why = f"mesmo produto já avaliado a {brl(prev)}"
+                    return done(Outcome("duplicate", "skipped", why, watch=watch.name))
             if limit := over_limit(self.storage, self.cfg.limits):
                 self.storage.forget(key)  # let a later repost try again when budget frees up
                 return done(Outcome("limit", "skipped", limit, watch=watch.name))
 
+            if pkey and triage.price_brl is not None:  # reserved before the await: no twin judging
+                product_row = self.storage.remember_product(watch.name, *pkey, triage.price_brl)
             verdict = await self.judge.run(triage, msg.text, watch)
             notify = should_notify(verdict, self.cfg.limits, watch)
             if notify:
@@ -116,6 +142,8 @@ class Pipeline:
             log.exception("Erro ao processar mensagem", extra={"fields": ctx})
             if key:
                 self.storage.forget(key)  # transient failure: allow a retry on repost/edit
+            if product_row:
+                self.storage.forget_product(product_row)
             try:
                 return done(Outcome("error", "error", f"{type(e).__name__}: {e}"[:300]))
             except Exception:

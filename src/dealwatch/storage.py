@@ -44,7 +44,21 @@ CREATE TABLE IF NOT EXISTS api_calls (
 );
 CREATE INDEX IF NOT EXISTS ix_api_calls_ts ON api_calls(ts);
 CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS products (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    watch TEXT NOT NULL,
+    brand TEXT NOT NULL,
+    model TEXT NOT NULL,
+    price REAL NOT NULL
+);
 """
+
+
+def same_model(a: str, b: str) -> bool:
+    # channels write "P7L" or "50P7L" for the same TV: one code ending with the other matches
+    return a == b or a.endswith(b) or b.endswith(a)
+
 
 # Stages that mean "the deal was actually evaluated" (shown by /last).
 EVALUATED_STAGES = ("triage", "profile", "limit", "judge", "error")
@@ -81,6 +95,26 @@ class Storage:
             "ON CONFLICT(key) DO UPDATE SET price=excluded.price, last_seen=excluded.last_seen",
             (key, price, now, now),
         )
+
+    def judged_price(self, watch: str, brand: str, model: str, window_hours: float) -> float | None:
+        """Lowest price this product was sent to the judge at, within the window."""
+        since = self.clock() - window_hours * 3600
+        rows = self.db.execute(
+            "SELECT model, price FROM products WHERE watch=? AND brand=? AND ts>=?",
+            (watch, brand, since),
+        ).fetchall()
+        prices = [r["price"] for r in rows if same_model(r["model"], model)]
+        return min(prices) if prices else None
+
+    def remember_product(self, watch: str, brand: str, model: str, price: float) -> int:
+        cur = self.db.execute(
+            "INSERT INTO products(ts, watch, brand, model, price) VALUES (?,?,?,?,?)",
+            (self.clock(), watch, brand, model, price),
+        )
+        return cur.lastrowid
+
+    def forget_product(self, row_id: int) -> None:
+        self.db.execute("DELETE FROM products WHERE id=?", (row_id,))
 
     def forget(self, key: str) -> None:
         self.db.execute("DELETE FROM seen WHERE key=?", (key,))

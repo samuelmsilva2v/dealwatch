@@ -163,8 +163,35 @@ async def test_affiliate_showcase_link_is_not_used():
         "c", 2, fx["text"].replace("OLED", "QLED"), urls=["https://meli.la/BBB"]
     )
     assert (await pipe.process(first)).notified
+    claude.next["triage"] = {**claude.next["triage"], "model": "QN55Q80D"}  # another product
     assert (await pipe.process(other)).stage != "duplicate"  # same showcase, same price
     assert 'href="https://meli.la/AAA"' in pipe.notifier.sent[0]
+
+
+async def test_repost_of_judged_product_skips_the_judge():
+    # three channels, three texts, model written "P7L" or "50P7L": one judgment, one notice
+    pipe, claude, _ = make_pipeline()
+    fx = fixture("tv_texto_otima")
+    tri = {**fx["mock_triage"], "url": None, "brand": "TCL", "model": "50P7L", "price_brl": 3999.0}
+    claude.next = {"triage": tri, "judge": fx["mock_judge"]}
+    assert (await pipe.process(IncomingMessage("a", 1, "TV TCL 50P7L R$ 3.999"))).notified
+    claude.next["triage"] = {**tri, "model": "P7l", "brand": "Tcl", "price_brl": 4010.0}
+    out = await pipe.process(IncomingMessage("b", 2, "Smart Tv Tcl P7l por R$ 4.010"))
+    assert out.stage == "duplicate" and "já avaliado" in out.reason
+    judged = [k for k, _ in claude.requests if k == "judge"]
+    assert len(judged) == 1 and len(pipe.notifier.sent) == 1
+    claude.next["triage"] = {**tri, "price_brl": 3799.0}  # 5% cheaper: worth a new look
+    out = await pipe.process(IncomingMessage("c", 3, "TV TCL 50P7L agora R$ 3.799"))
+    assert out.stage == "judge"
+
+
+def test_product_key_needs_a_real_model_code():
+    from dealwatch.pipeline import product_key
+
+    assert product_key(TriageResult(is_deal=True, brand="TCL", model="50P7L")) == ("tcl", "50p7l")
+    assert product_key(TriageResult(is_deal=True, brand="Philips", model='50" 4K')) is None
+    assert product_key(TriageResult(is_deal=True, brand="LG", model=None)) is None
+    assert product_key(TriageResult(is_deal=True, brand="Hisense", model='55" QLED HDR10')) is None
 
 
 def test_fair_price_notice_says_it_is_not_a_deal():
