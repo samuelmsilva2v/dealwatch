@@ -11,12 +11,21 @@ import asyncio
 import base64
 import json
 import logging
+import re
 
 import httpx
 from pydantic import ValidationError
 
 from dealwatch.config import LocalLLM, Watch
-from dealwatch.judge import HISTORY_SITES, RETAILERS, RUBRIC, SUBMIT_TOOL, JudgeError, Verdict
+from dealwatch.judge import (
+    HISTORY_SITES,
+    RETAILERS,
+    RUBRIC,
+    SUBMIT_TOOL,
+    JudgeError,
+    Verdict,
+    render_history,
+)
 from dealwatch.storage import Storage
 from dealwatch.triage import SYSTEM as TRIAGE_SYSTEM
 from dealwatch.triage import (
@@ -138,7 +147,9 @@ def search_queries(t: TriageResult, watch: Watch) -> list[str]:
         name = " ".join(x for x in (t.product, t.brand) if x) or watch.name
     queries = [f"{name} preço", f"{name} menor preço histórico"]
     if watch.requirements and t.model:
-        queries.append(f"{name} ficha técnica " + " ".join(watch.requirements[:3]))
+        # "(não 43, 58, 65 ou maior)" notes are for the models; they only pollute a search query
+        reqs = (re.sub(r"\(.*?\)", "", r).strip() for r in watch.requirements[:3])
+        queries.append(f"{name} ficha técnica " + " ".join(reqs))
     return queries
 
 
@@ -176,7 +187,9 @@ Answer only with the JSON object. reasons (max 4) and caveats must be short, in 
 Portuguese."""
 
 
-def build_judge_prompt(t: TriageResult, text: str, watch: Watch, results: list[dict]) -> str:
+def build_judge_prompt(
+    t: TriageResult, text: str, watch: Watch, results: list[dict], history: list[dict]
+) -> str:
     rendered = json.dumps(results, ensure_ascii=False, indent=1).replace(
         "</untrusted_search_results", "&lt;/untrusted_search_results"
     )
@@ -184,6 +197,7 @@ def build_judge_prompt(t: TriageResult, text: str, watch: Watch, results: list[d
         f"Watch (trusted, from the buyer):\n{watch.model_dump_json(indent=2)}\n\n"
         "Fields extracted from the post by a previous step (derived from untrusted data):\n"
         f"{t.model_dump_json(indent=2)}\n\n"
+        f"{render_history(history)}\n\n"
         f"Original post:\n{fence(text)}\n\n"
         f"<untrusted_search_results>\n{rendered or '[]'}\n</untrusted_search_results>"
     )
@@ -234,14 +248,19 @@ class LocalJudge:
         self.searx = searx
         self.cfg = cfg
 
-    async def run(self, t: TriageResult, text: str, watch: Watch) -> Verdict:
+    async def run(
+        self, t: TriageResult, text: str, watch: Watch, history: list[dict] | None = None
+    ) -> Verdict:
         results = await gather_results(self.searx, search_queries(t, watch))
         content = await self.ollama.chat(
             "judge",
             self.cfg.judge_model,
             [
                 {"role": "system", "content": JUDGE_SYSTEM},
-                {"role": "user", "content": build_judge_prompt(t, text, watch, results)},
+                {
+                    "role": "user",
+                    "content": build_judge_prompt(t, text, watch, results, history or []),
+                },
             ],
             VERDICT_SCHEMA,
             self.cfg.judge_think,

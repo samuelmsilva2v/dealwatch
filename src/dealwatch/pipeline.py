@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 
 from dealwatch.config import AppConfig
@@ -18,6 +19,15 @@ log = logging.getLogger(__name__)
 
 
 PRICE_DROP = 0.02  # a repost of a judged product is judged again only if at least 2% cheaper
+HISTORY_DAYS = 30  # channel price history shown to the judge
+
+
+def full_model_code(model: str | None, text: str) -> str | None:
+    """'P7l' when the post also says '75P7l': use the full code, it carries the screen size."""
+    if not model or len(model.split()) != 1:
+        return model
+    m = re.search(r"\b(\d{2,3})" + re.escape(model) + r"\b", text, re.IGNORECASE)
+    return m.group(1) + model if m else model
 
 
 def product_key(t: TriageResult) -> tuple[str, str] | None:
@@ -114,12 +124,19 @@ class Pipeline:
             watch = self.cfg.watch(triage.watch)
             if watch is None:
                 return done(Outcome("triage", "no_match", "não corresponde a nenhum interesse"))
+            triage.model = full_model_code(triage.model, msg.text)
+            pkey = product_key(triage)
+            price = triage.price_brl
+            history = self.storage.seen_prices(*pkey, price, HISTORY_DAYS) if pkey else []
+            if pkey and triage.price_brl is not None:  # after the lookup: excludes this post
+                self.storage.record_price(*pkey, triage.price_brl, triage.store)
             ok, why = profile_matches(triage, watch)
             if not ok:
                 return done(Outcome("profile", "mismatch", why, watch=watch.name))
-            pkey = product_key(triage)
             if pkey and triage.price_brl is not None:
-                prev = self.storage.judged_price(watch.name, *pkey, self.cfg.limits.dedupe_hours)
+                prev = self.storage.judged_price(
+                    watch.name, *pkey, price, self.cfg.limits.dedupe_hours
+                )
                 if prev is not None and triage.price_brl > prev * (1 - PRICE_DROP):
                     why = f"mesmo produto já avaliado a {brl(prev)}"
                     return done(Outcome("duplicate", "skipped", why, watch=watch.name))
@@ -129,7 +146,7 @@ class Pipeline:
 
             if pkey and triage.price_brl is not None:  # reserved before the await: no twin judging
                 product_row = self.storage.remember_product(watch.name, *pkey, triage.price_brl)
-            verdict = await self.judge.run(triage, msg.text, watch)
+            verdict = await self.judge.run(triage, msg.text, watch, history)
             notify = should_notify(verdict, self.cfg.limits, watch)
             if notify:
                 await self.notifier.send(format_deal(triage, verdict, watch))

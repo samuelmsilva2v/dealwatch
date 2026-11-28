@@ -270,6 +270,10 @@ Para rodar fora do Docker: `uv run --env-file .env dealwatch login` e `uv run --
   mesmo interesse nas últimas 48h, a mensagem é marcada como repetida, a menos que o preço tenha
   caído pelo menos 2%. Sem isso, cada repost ia ao juiz, e buscas diferentes davam vereditos
   diferentes para o mesmo produto. Posts sem código de modelo continuam só no dedupe por link/texto.
+- **Histórico de preços dos próprios canais:** toda oferta triada com marca + código de modelo
+  grava o preço na tabela `prices`. O juiz recebe os preços desse modelo nos últimos 30 dias
+  (um por dia e preço, até 10) como referência que não depende da sorte da busca. São preços de
+  promoção, então a rubrica diz que um preço que não fica abaixo deles não é destaque.
 - **`min_verdict` por interesse:** o juiz responde "é uma promoção de verdade?". Quem está
   pronto para comprar também quer saber de preço justo; com `min_verdict: ok` esses avisos chegam,
   mas o título diz "Não é promoção: preço de mercado", separado de "Promoção de verdade".

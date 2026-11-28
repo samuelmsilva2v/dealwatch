@@ -84,7 +84,24 @@ RUBRIC = """Verdict rubric (cash price including shipping and realistic coupon):
 - good: meaningfully below market (about 5-15%) from a reliable seller, meets the watch.
 - ok: roughly market price, or good price with relevant doubts.
 - bad: above market, suspicious seller, unrealistic condition, fake discount, wrong product
-  variant, or misses a requirement of the watch."""
+  variant, or misses a requirement of the watch.
+Channel price history (when given): earlier promo prices of this same model in the buyer's own
+channels. They are promo prices, not regular prices: a price that is not below them is not a
+standout deal; a price clearly below all of them supports good/great."""
+
+
+def render_history(history: list[dict]) -> str:
+    if not history:
+        return "Channel price history: none recorded for this model yet."
+    lines = [
+        f"- {h['day']}: R$ {h['price']:.2f} ({(h.get('store') or 'loja não informada')[:30]})"
+        for h in history
+    ]
+    return (
+        "Channel price history, last 30 days (collected by this system from earlier posts of the "
+        "same model; the store names come from untrusted posts):\n" + "\n".join(lines)
+    )
+
 
 SYSTEM = f"""You are a skeptical deal analyst for one buyer in Brazil.
 Decide whether a deal posted in a Telegram promo channel is genuinely good for what the buyer is
@@ -110,12 +127,13 @@ Finish by calling submit_verdict exactly once. reasons and caveats must be short
 Brazilian Portuguese."""
 
 
-def build_prompt(t: TriageResult, text: str, watch: Watch) -> str:
+def build_prompt(t: TriageResult, text: str, watch: Watch, history: list[dict]) -> str:
     return (
         "Watch (trusted, from the buyer):\n"
         f"{watch.model_dump_json(indent=2)}\n\n"
         "Fields extracted from the post by a previous step (derived from untrusted data):\n"
         f"{t.model_dump_json(indent=2)}\n\n"
+        f"{render_history(history)}\n\n"
         f"Original post:\n{fence(text)}"
     )
 
@@ -153,8 +171,11 @@ class Judge:
         self.model = model
         self.storage = storage
 
-    async def run(self, t: TriageResult, text: str, watch: Watch) -> Verdict:
-        messages: list[dict] = [{"role": "user", "content": build_prompt(t, text, watch)}]
+    async def run(
+        self, t: TriageResult, text: str, watch: Watch, history: list[dict] | None = None
+    ) -> Verdict:
+        prompt = build_prompt(t, text, watch, history or [])
+        messages: list[dict] = [{"role": "user", "content": prompt}]
         nudged = False
         for turn in range(MAX_TURNS):
             response = await self.client.beta.messages.create(

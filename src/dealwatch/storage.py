@@ -44,6 +44,14 @@ CREATE TABLE IF NOT EXISTS api_calls (
 );
 CREATE INDEX IF NOT EXISTS ix_api_calls_ts ON api_calls(ts);
 CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS prices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    brand TEXT NOT NULL,
+    model TEXT NOT NULL,
+    price REAL NOT NULL,
+    store TEXT
+);
 CREATE TABLE IF NOT EXISTS products (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts REAL NOT NULL,
@@ -55,9 +63,14 @@ CREATE TABLE IF NOT EXISTS products (
 """
 
 
-def same_model(a: str, b: str) -> bool:
-    # channels write "P7L" or "50P7L" for the same TV: one code ending with the other matches
-    return a == b or a.endswith(b) or b.endswith(a)
+def same_model(a: str, pa: float | None, b: str, pb: float | None) -> bool:
+    """Channels write "P7L" or "50P7L" for the same TV, but "P7L" is also the 75" of that line:
+    a code that only ends with the other matches when the prices are within 15%."""
+    if a == b:
+        return True
+    if not (a.endswith(b) or b.endswith(a)) or not pa or not pb:
+        return False
+    return abs(pa - pb) <= 0.15 * max(pa, pb)
 
 
 # Stages that mean "the deal was actually evaluated" (shown by /last).
@@ -96,14 +109,16 @@ class Storage:
             (key, price, now, now),
         )
 
-    def judged_price(self, watch: str, brand: str, model: str, window_hours: float) -> float | None:
+    def judged_price(
+        self, watch: str, brand: str, model: str, price: float, window_hours: float
+    ) -> float | None:
         """Lowest price this product was sent to the judge at, within the window."""
         since = self.clock() - window_hours * 3600
         rows = self.db.execute(
             "SELECT model, price FROM products WHERE watch=? AND brand=? AND ts>=?",
             (watch, brand, since),
         ).fetchall()
-        prices = [r["price"] for r in rows if same_model(r["model"], model)]
+        prices = [r["price"] for r in rows if same_model(r["model"], r["price"], model, price)]
         return min(prices) if prices else None
 
     def remember_product(self, watch: str, brand: str, model: str, price: float) -> int:
@@ -112,6 +127,29 @@ class Storage:
             (self.clock(), watch, brand, model, price),
         )
         return cur.lastrowid
+
+    def record_price(self, brand: str, model: str, price: float, store: str | None) -> None:
+        self.db.execute(
+            "INSERT INTO prices(ts, brand, model, price, store) VALUES (?,?,?,?,?)",
+            (self.clock(), brand, model, price, store),
+        )
+
+    def seen_prices(
+        self, brand: str, model: str, price: float | None, days: float, limit: int = 10
+    ) -> list[dict]:
+        """Prices this model was posted at in the channels, newest first, one per day+price."""
+        since = self.clock() - days * 86400
+        rows = self.db.execute(
+            "SELECT ts, model, price, store FROM prices WHERE brand=? AND ts>=? ORDER BY ts DESC",
+            (brand, since),
+        ).fetchall()
+        out, seen = [], set()
+        for r in rows:
+            day = datetime.fromtimestamp(r["ts"], _tz()).strftime("%Y-%m-%d")
+            if same_model(r["model"], r["price"], model, price) and (day, r["price"]) not in seen:
+                seen.add((day, r["price"]))
+                out.append({"day": day, "price": r["price"], "store": r["store"]})
+        return out[:limit]
 
     def forget_product(self, row_id: int) -> None:
         self.db.execute("DELETE FROM products WHERE id=?", (row_id,))

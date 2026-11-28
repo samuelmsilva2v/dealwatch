@@ -183,6 +183,31 @@ async def test_repost_of_judged_product_skips_the_judge():
     claude.next["triage"] = {**tri, "price_brl": 3799.0}  # 5% cheaper: worth a new look
     out = await pipe.process(IncomingMessage("c", 3, "TV TCL 50P7L agora R$ 3.799"))
     assert out.stage == "judge"
+    # the judge sees the earlier channel prices of this model, not the post being judged
+    judge_prompts = [r["messages"][0]["content"] for k, r in claude.requests if k == "judge"]
+    assert "none recorded" in judge_prompts[0]
+    assert "R$ 3999.00" in judge_prompts[-1] and "R$ 4010.00" in judge_prompts[-1]
+    assert "R$ 3799.00" not in judge_prompts[-1]
+
+
+def test_short_code_of_another_size_is_another_product():
+    from dealwatch.pipeline import full_model_code
+    from dealwatch.storage import same_model
+
+    # "P7l" in the title, full code at the end of the post: the size makes it a different TV
+    assert full_model_code("P7l", "Smart Tv Tcl 75 Polegadas P7l 120 Hz Aipq 75P7l") == "75P7l"
+    assert full_model_code("P7l", "Smart Tv 50 Tcl Qled 4K P7l") == "P7l"
+    assert same_model("p7l", 1722.0, "50p7l", 1731.0)  # same line, same price band
+    assert not same_model("p7l", 3529.0, "50p7l", 1731.0)  # the 75" of the line
+    assert not same_model("75p7l", 3529.0, "50p7l", 3529.0)  # full codes must be equal
+
+
+def test_search_query_drops_notes_in_parentheses():
+    from dealwatch.local import search_queries
+
+    w = Watch(name="TV", keywords=["tv"], requirements=["tela de 50 ou 55 (não 43, 65)", "4K"])
+    t = TriageResult(is_deal=True, brand="TCL", model="50P7L")
+    assert search_queries(t, w)[2] == "TCL 50P7L ficha técnica tela de 50 ou 55 4K"
 
 
 def test_product_key_needs_a_real_model_code():
