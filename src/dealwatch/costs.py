@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+from dealwatch.config import Models
 from dealwatch.storage import Storage
 
 log = logging.getLogger(__name__)
@@ -16,6 +17,23 @@ PRICES = {
     "claude-opus-5-5": (4.00, 20.00),
 }
 WEB_SEARCH_USD = 10.00 / 1000  # per search
+
+# (input tokens, output tokens, web searches) per call on the Claude backend. The judge's input is
+# mostly web search results fed back into the context.
+# shortcut: estimates, never measured; replace with real averages after a
+# `--dry-run --live --provider anthropic` run.
+CLAUDE_PER_CALL = {"triage": (2_000, 400, 0), "judge": (45_000, 3_000, 4)}
+
+
+def claude_equivalent(calls: dict, models: Models) -> float:
+    """What these triages and judgments would cost on the Claude API (USD), whatever ran them."""
+    total = 0.0
+    for purpose, model in (("triage", models.triage), ("judge", models.judge)):
+        n = calls.get(purpose, {}).get("count", 0)
+        inp, out, searches = CLAUDE_PER_CALL[purpose]
+        price_in, price_out = PRICES.get(model, PRICES["claude-sonnet-5-5"])
+        total += n * ((inp * price_in + out * price_out) / 1e6 + searches * WEB_SEARCH_USD)
+    return total
 
 
 def record_usage(storage: Storage, purpose: str, response) -> float:

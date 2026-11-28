@@ -204,3 +204,21 @@ def test_fair_price_notice_says_it_is_not_a_deal():
         t, Verdict(verdict="great", confidence=0.9, reasons=[]), Watch(name="TV", keywords=["tv"])
     )
     assert "Promoção de verdade" in great and "Não é promoção" not in great
+
+
+def test_status_always_shows_the_claude_equivalent_cost():
+    from dealwatch.config import Models
+    from dealwatch.costs import claude_equivalent
+
+    calls = {"triage": {"count": 78}, "triage_recheck": {"count": 50}, "judge": {"count": 10}}
+    # 78 Haiku triages (~$0.0004) + 10 Sonnet judgments (~$0.16); local re-checks don't exist there
+    assert claude_equivalent(calls, Models()) == pytest.approx(78 * 0.0004 + 10 * 0.16)
+    cheap = claude_equivalent(calls, Models(judge="claude-haiku-5-5"))
+    assert cheap == pytest.approx(78 * 0.0004 + 10 * 0.046)  # 4 searches ($0.04) dominate
+    st = Storage()
+    st.log_api_call(
+        purpose="triage", model="ollama:qwen3:8b", input_tokens=700, output_tokens=200,
+        web_searches=0, cost_usd=0.0,
+    )  # fmt: skip
+    status = command_reply("/status", st, Limits(), Models())
+    assert "Custo real: US$ 0.0000" in status and "Na API da Claude seria: ~US$ 0.00" in status

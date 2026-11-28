@@ -305,7 +305,7 @@ async def run_service(config_path: str) -> None:
         warm = asyncio.create_task(warm_up(cfg))  # noqa: F841  (kept referenced while it runs)
     resolver = UrlResolver()
     bot = TelegramBot(
-        secrets.bot_token.get_secret_value(), secrets.bot_chat_id, storage, cfg.limits
+        secrets.bot_token.get_secret_value(), secrets.bot_chat_id, storage, cfg.limits, cfg.models
     )
     pipeline = build_pipeline(cfg, storage, resolver, bot, claude=claude)
     client = build_client(secrets)

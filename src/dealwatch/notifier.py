@@ -10,7 +10,8 @@ from html import escape
 
 import httpx
 
-from dealwatch.config import Limits, Watch
+from dealwatch.config import Limits, Models, Watch
+from dealwatch.costs import claude_equivalent
 from dealwatch.judge import Verdict
 from dealwatch.storage import Storage, _tz
 from dealwatch.triage import TriageResult, brl
@@ -57,7 +58,7 @@ def format_deal(t: TriageResult, v: Verdict, watch: Watch) -> str:
     return "\n".join(lines)
 
 
-def format_status(storage: Storage, limits: Limits) -> str:
+def format_status(storage: Storage, limits: Limits, models: Models | None = None) -> str:
     c = storage.day_counters()
     s = c["stages"]
     judge_hour = storage.judge_calls_since(3600)
@@ -79,7 +80,9 @@ def format_status(storage: Storage, limits: Limits) -> str:
             f"Avisos enviados: {c['notified']}",
             f"Erros: {s.get('error', 0)}",
             f"Tokens: {tokens_in} entrada / {tokens_out} saída",
-            f"Custo estimado: US$ {c['cost_usd']:.4f}",
+            f"Custo real: US$ {c['cost_usd']:.4f}",
+            f"Na API da Claude seria: ~US$ {claude_equivalent(c['calls'], models or Models()):.3f} "
+            "(estimativa)",
         ]
     )
 
@@ -105,10 +108,12 @@ def format_last(storage: Storage) -> str:
     return "\n".join(out)
 
 
-def command_reply(command: str, storage: Storage, limits: Limits) -> str:
+def command_reply(
+    command: str, storage: Storage, limits: Limits, models: Models | None = None
+) -> str:
     cmd = command.strip().split()[0].split("@")[0].lower() if command.strip() else ""
     if cmd == "/status":
-        return format_status(storage, limits)
+        return format_status(storage, limits, models)
     if cmd == "/pause":
         storage.set_paused(True)
         return "⏸️ Pausado. Nenhuma mensagem será avaliada até /resume."
@@ -132,11 +137,12 @@ class ConsoleNotifier:
 
 
 class TelegramBot:
-    def __init__(self, token: str, chat_id: int, storage: Storage, limits: Limits):
+    def __init__(self, token: str, chat_id: int, storage: Storage, limits: Limits, models: Models):
         self.base = f"https://api.telegram.org/bot{token}"  # never log this URL
         self.chat_id = chat_id
         self.storage = storage
         self.limits = limits
+        self.models = models
         self.http = httpx.AsyncClient(timeout=httpx.Timeout(10.0, read=40.0))
 
     async def _call(self, method: str, attempts: int = 4, **payload) -> dict:
@@ -191,7 +197,7 @@ class TelegramBot:
                 if text.startswith("/"):
                     log.info("Comando recebido", extra={"fields": {"command": text.split()[0]}})
                     try:
-                        await self.send(command_reply(text, self.storage, self.limits))
+                        await self.send(command_reply(text, self.storage, self.limits, self.models))
                     except Exception:
                         log.exception("Falha ao responder comando")
 

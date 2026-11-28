@@ -216,7 +216,7 @@ um modelo que entra em loop gera um erro registrado, em vez de travar o serviço
 
 | Comando | O que faz |
 |---|---|
-| `/status` | contadores do dia: mensagens, descartes, triagens, julgamentos/limites, avisos, tokens e custo estimado |
+| `/status` | contadores do dia: mensagens, descartes, triagens, julgamentos/limites, avisos, tokens, custo real e quanto custaria na API da Claude (estimativa) |
 | `/pause` | para de avaliar mensagens (nada é enviado à API) |
 | `/resume` | volta a avaliar |
 | `/last` | últimas 5 avaliações, inclusive as ruins, com o motivo |
