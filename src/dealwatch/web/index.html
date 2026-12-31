@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>dealwatch</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>dealwatch</h1>
+    <span id="status" class="badge">Carregando</span>
+    <dl id="counters"></dl>
+    <button id="pause" type="button" disabled>Pausar</button>
+  </header>
+  <p id="problem" class="banner" role="alert" hidden></p>
+
+  <div class="layout">
+    <aside>
+      <section aria-labelledby="h-watches">
+        <div class="heading">
+          <h2 id="h-watches">Interesses</h2>
+          <button id="new-watch" type="button">Novo interesse</button>
+        </div>
+        <ul id="watches" class="box"></ul>
+      </section>
+
+      <section aria-labelledby="h-groups">
+        <h2 id="h-groups">Grupos</h2>
+        <form id="group-form" class="inline">
+          <input name="group" aria-label="Grupo para adicionar" placeholder="@canal ou link t.me"
+                 autocomplete="off" required>
+          <button>Adicionar</button>
+        </form>
+        <ul id="groups" class="box"></ul>
+      </section>
+
+      <section aria-labelledby="h-limits">
+        <h2 id="h-limits">Limites</h2>
+        <form id="limits-form" class="box fields">
+          <label>Julgamentos por hora
+            <input name="judge_per_hour" type="number" min="0" step="1" required></label>
+          <label>Julgamentos por dia
+            <input name="judge_per_day" type="number" min="0" step="1" required></label>
+          <label>Confiança mínima (0 a 1)
+            <input name="min_confidence" type="number" min="0" max="1" step="any" required></label>
+          <label>Ignorar repetidas (horas)
+            <input name="dedupe_hours" type="number" min="0.1" step="any" required></label>
+          <button>Salvar limites</button>
+        </form>
+      </section>
+    </aside>
+
+    <main>
+      <div class="heading">
+        <h2>Ofertas</h2>
+        <form id="filters">
+          <select name="watch" aria-label="Interesse"><option value="">Interesse: todos</option></select>
+          <select name="result" aria-label="Resultado">
+            <option value="">Resultado: todos</option>
+            <option value="notified">Avisadas</option>
+            <option value="great">Ótima</option>
+            <option value="good">Boa</option>
+            <option value="ok">Preço de mercado</option>
+            <option value="bad">Ruim</option>
+            <option value="discarded">Descartada</option>
+            <option value="limit">Barrada por limite</option>
+            <option value="error">Erro</option>
+          </select>
+          <label class="check"><input type="checkbox" name="duplicates"> Mostrar repetidas</label>
+          <label class="check"><input type="checkbox" name="prefiltered"> Mostrar sem palavra-chave</label>
+        </form>
+      </div>
+      <ul id="deals" class="box"></ul>
+      <button id="more" type="button" hidden>Mostrar mais</button>
+    </main>
+  </div>
+
+  <dialog id="watch-dialog" aria-labelledby="watch-title">
+    <form id="watch-form">
+      <div class="heading">
+        <h2 id="watch-title">Interesse</h2>
+        <button type="button" class="icon" data-close aria-label="Fechar">✕</button>
+      </div>
+      <label>Nome <input name="name" required autocomplete="off"></label>
+      <label>Descrição <small>O que conta como "é isso". A IA lê este texto.</small>
+        <textarea name="description" rows="3"></textarea></label>
+      <label>Palavras-chave <small>Uma por linha. Só mensagens com alguma delas são avaliadas.</small>
+        <textarea name="keywords" rows="4" required></textarea></label>
+      <label>Requisitos <small>Um por linha.</small>
+        <textarea name="requirements" rows="4"></textarea></label>
+      <div class="pair">
+        <label>Preço mínimo (R$) <input name="min_price_brl" type="number" min="0" step="any"></label>
+        <label>Preço máximo (R$) <input name="max_price_brl" type="number" min="0" step="any"></label>
+      </div>
+      <div class="pair">
+        <label>Só estas marcas <small>Uma por linha.</small>
+          <textarea name="brands_allow" rows="2"></textarea></label>
+        <label>Nunca estas marcas <small>Uma por linha.</small>
+          <textarea name="brands_block" rows="2"></textarea></label>
+      </div>
+      <label>Avisar a partir de
+        <select name="min_verdict">
+          <option value="great">Só promoção ótima</option>
+          <option value="good">Promoção boa</option>
+          <option value="ok">Preço de mercado (avisa que não é promoção)</option>
+        </select></label>
+      <label>Observações para a IA <textarea name="notes" rows="3"></textarea></label>
+      <p class="form-error" role="alert"></p>
+      <div class="actions">
+        <button class="primary">Salvar</button>
+        <button type="button" data-close>Cancelar</button>
+        <button type="button" id="delete-watch" class="danger">Excluir</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="deal-dialog" aria-labelledby="deal-title">
+    <div class="heading">
+      <h2 id="deal-title">Oferta</h2>
+      <button type="button" class="icon" data-close aria-label="Fechar">✕</button>
+    </div>
+    <div id="deal-body"></div>
+  </dialog>
+
+  <p id="toast" role="status"></p>
+</body>
+</html>

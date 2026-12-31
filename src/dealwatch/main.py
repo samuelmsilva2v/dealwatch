@@ -287,13 +287,15 @@ async def dry_run(
 async def run_service(config_path: str) -> None:
     import anthropic
 
-    from dealwatch.listener import build_client, listen
+    from dealwatch.listener import Listener, build_client
     from dealwatch.notifier import TelegramBot
+    from dealwatch.panel import Panel
 
     cfg = load_config(config_path)
     setup_logging(cfg.log_level)
     secrets = load_secrets()
-    storage = Storage(os.environ.get("DB_PATH", "data/dealwatch.db"))
+    db_path = os.environ.get("DB_PATH", "data/dealwatch.db")
+    storage = Storage(db_path)
     claude = None
     if cfg.provider == "anthropic":
         if secrets.anthropic_api_key is None:
@@ -309,6 +311,9 @@ async def run_service(config_path: str) -> None:
     )
     pipeline = build_pipeline(cfg, storage, resolver, bot, claude=claude)
     client = build_client(secrets)
+    listener = Listener(client, cfg.groups, pipeline.process)
+    backups = os.path.join(os.path.dirname(os.path.abspath(db_path)), "config-backups")
+    panel = Panel(config_path, backups, storage, pipeline, bot, listener)
     log.info(
         "Iniciando dealwatch",
         extra={
@@ -319,15 +324,20 @@ async def run_service(config_path: str) -> None:
             }
         },
     )
+    tasks = [asyncio.create_task(c) for c in (listener.run(), panel.serve(), bot.poll_commands())]
     try:
-        commands = asyncio.create_task(bot.poll_commands())
-        await listen(client, cfg.groups, pipeline.process)
-        commands.cancel()
+        # Any of them ending (Telegram gone, stop signal caught by the panel) ends the service
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
     finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         await resolver.aclose()
         await bot.aclose()
         await client.disconnect()
-    log.warning("Telegram desconectado; encerrando para o Docker reiniciar")
+    log.warning("Encerrando (Telegram desconectado ou parada pedida)")
 
 
 def main(argv: list[str] | None = None) -> None:

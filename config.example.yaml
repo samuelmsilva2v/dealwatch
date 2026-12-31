@@ -1,3 +1,5 @@
+# Interesses, grupos e limites também podem ser editados no painel (http://localhost:8787), que
+# regrava o config.yaml sem os comentários; este arquivo continua sendo a referência dos campos.
 # Copie para config.yaml e ajuste. Valores marcados com TODO são só exemplo.
 
 # local = Ollama + SearXNG nesta máquina (grátis). anthropic = API da Claude (pago, mais preciso).
@@ -26,6 +28,7 @@ groups:
 # O que você quer comprar. Cada mensagem passa pelo pré-filtro de palavras-chave (grátis);
 # só as que batem com algum interesse vão para o modelo, que escolhe o interesse certo.
 #
+#   enabled        false = guardado, mas ignorado (padrão: true)
 #   name           nome curto, aparece no aviso (único)
 #   description    o que conta como "é isso" (o modelo lê)
 #   keywords       pré-filtro local, sem acento/maiúsculas; obrigatório

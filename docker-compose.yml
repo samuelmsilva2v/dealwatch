@@ -19,9 +19,13 @@ services:
       CONFIG_PATH: /config/config.yaml
       OLLAMA_BASE_URL: http://ollama:11434
       SEARXNG_URL: http://searxng:8080
+      PANEL_HOST: 0.0.0.0 # inside the container; published below on this machine only
     volumes:
       - ./data:/data
-      - ./config.yaml:/config/config.yaml:ro
+      - ./config.yaml:/config/config.yaml # writable: the panel saves here
+    # The panel has no login: keep it on 127.0.0.1
+    ports:
+      - "127.0.0.1:8787:8787"
     logging: &logging
       driver: json-file
       options:

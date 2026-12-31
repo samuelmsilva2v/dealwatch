@@ -35,7 +35,7 @@ class Prefilter:
     """Keyword match per watch. Returns the watches a message could be about."""
 
     def __init__(self, watches: list[Watch]):
-        self.rules = [(w, compile_keywords(w.keywords)) for w in watches]
+        self.rules = [(w, compile_keywords(w.keywords)) for w in watches if w.enabled]
 
     def candidates(self, text: str) -> list[Watch]:
         if not text:

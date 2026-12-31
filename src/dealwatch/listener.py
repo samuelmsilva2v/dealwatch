@@ -8,7 +8,8 @@ import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
-from telethon import TelegramClient, events
+from telethon import TelegramClient, events, utils
+from telethon.errors import RPCError
 from telethon.tl.types import MessageEntityTextUrl, MessageEntityUrl
 
 from dealwatch.config import Secrets
@@ -97,48 +98,107 @@ async def login(secrets: Secrets) -> None:
     await client.disconnect()
 
 
-async def listen(
-    client: TelegramClient,
-    groups: list[str | int],
-    handle: Callable[[IncomingMessage], Awaitable[object]],
-) -> None:
-    await client.connect()
-    if not await client.is_user_authorized():
-        raise SystemExit("Sessão do Telegram não autorizada. Rode o login primeiro (ver README).")
-    if (await client.get_me()).bot:
-        raise SystemExit("A sessão é de um bot, que não lê canais. Refaça o login (telefone).")
+class Listener:
+    """Reads the configured groups. The panel may change them while it runs."""
 
-    if any(isinstance(g, int) for g in groups):
-        await client.get_dialogs()  # a fresh session only resolves numeric ids it has seen
-    chats = []
-    for g in groups:
+    def __init__(
+        self,
+        client: TelegramClient,
+        groups: list[str | int],
+        handle: Callable[[IncomingMessage], Awaitable[object]],
+    ):
+        self.client = client
+        self.groups = groups
+        self.handle = handle
+        self.entities: dict[str | int, object] = {}  # resolved groups; Telegram limits lookups
+        self.errors: dict[str | int, str] = {}
+        self.ready = False
+        self.login_problem: str | None = None
+        self.tasks: set[asyncio.Task] = set()
+
+    @property
+    def problem(self) -> str | None:
+        """What stops messages from arriving, in words for the panel."""
+        if self.login_problem:
+            return self.login_problem
+        if not self.ready:
+            return "Conectando ao Telegram…"
+        if not self.client.is_connected():
+            return "Telegram desconectado; tentando reconectar."
+        if not any(g in self.entities for g in self.groups):
+            return "Nenhum grupo válido. Adicione um grupo para receber ofertas."
+        return None
+
+    def title(self, group: str | int) -> str | None:
+        entity = self.entities.get(group)
+        return (utils.get_display_name(entity) or str(group)) if entity else None
+
+    def chat_titles(self) -> dict[str, str]:
+        """Chat id as stored in the audit log -> group title."""
+        return {str(utils.get_peer_id(e)): self.title(g) for g, e in self.entities.items()}
+
+    async def resolve(self, group: str | int):
+        """Raises ValueError with the reason if this account cannot find the group."""
         try:
-            entity = await client.get_entity(g)
-        except (ValueError, TypeError) as e:
-            log.error("Grupo não encontrado", extra={"fields": {"group": g, "error": str(e)}})
-            continue
-        chats.append(entity)
-        title = getattr(entity, "title", None) or getattr(entity, "username", g)
-        log.info("Conectado ao grupo", extra={"fields": {"group": g, "title": title}})
-    if not chats:
-        raise SystemExit("Nenhum grupo válido em config.yaml")
+            if isinstance(group, int):
+                await self.client.get_dialogs()  # a fresh session only knows ids it has seen
+            return await self.client.get_entity(group)
+        except (ValueError, TypeError, RPCError) as e:
+            log.error("Grupo não encontrado", extra={"fields": {"group": group, "error": str(e)}})
+            raise ValueError("Sua conta não encontrou este grupo no Telegram.") from e
 
-    tasks: set[asyncio.Task] = set()
+    async def resolve_all(self, groups: list[str | int]) -> None:
+        for g in groups:
+            if g in self.entities:
+                continue
+            try:
+                self.entities[g] = await self.resolve(g)
+                self.errors.pop(g, None)
+            except ValueError as e:
+                self.errors[g] = str(e)
+                continue
+            log.info("Conectado ao grupo", extra={"fields": {"group": g, "title": self.title(g)}})
 
-    def spawn(event, edited: bool) -> None:
+    def apply(self, groups: list[str | int]) -> None:
+        """Listen to exactly these groups (the ones already resolved)."""
+        self.groups = groups
+        self.client.remove_event_handler(self._on_new)
+        self.client.remove_event_handler(self._on_edit)
+        chats = [self.entities[g] for g in groups if g in self.entities]
+        if chats:  # an empty filter would mean "every chat of the account"
+            # incoming=True drops messages sent by this account.
+            self.client.add_event_handler(
+                self._on_new, events.NewMessage(chats=chats, incoming=True)
+            )
+            self.client.add_event_handler(
+                self._on_edit, events.MessageEdited(chats=chats, incoming=True)
+            )
+        log.info("Escutando mensagens", extra={"fields": {"groups": len(chats)}})
+
+    def _spawn(self, event, edited: bool) -> None:
         # Never block Telethon's update loop; pipeline errors are handled inside handle().
-        task = asyncio.create_task(handle(to_incoming(event, edited)))
-        tasks.add(task)
-        task.add_done_callback(tasks.discard)
+        task = asyncio.create_task(self.handle(to_incoming(event, edited)))
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
 
-    # incoming=True drops messages sent by this account.
-    @client.on(events.NewMessage(chats=chats, incoming=True))
-    async def on_new(event):
-        spawn(event, edited=False)
+    async def _on_new(self, event) -> None:
+        self._spawn(event, edited=False)
 
-    @client.on(events.MessageEdited(chats=chats, incoming=True))
-    async def on_edit(event):
-        spawn(event, edited=True)
+    async def _on_edit(self, event) -> None:
+        self._spawn(event, edited=True)
 
-    log.info("Escutando mensagens", extra={"fields": {"groups": len(chats)}})
-    await client.run_until_disconnected()
+    async def run(self) -> None:
+        await self.client.connect()
+        if not await self.client.is_user_authorized():
+            self.login_problem = "Conta do Telegram sem login."
+        elif (await self.client.get_me()).bot:
+            self.login_problem = "A sessão do Telegram é de um bot, que não lê canais."
+        if self.login_problem:
+            self.login_problem += " Refaça o login no terminal (ver README) e reinicie o serviço."
+            log.error(self.login_problem)
+            await self.client.disconnect()  # releases the session file for the login command
+            await asyncio.Event().wait()  # keep the service (and the panel) up
+        await self.resolve_all(self.groups)
+        self.apply(self.groups)  # read again: the panel may have removed one meanwhile
+        self.ready = True
+        await self.client.run_until_disconnected()

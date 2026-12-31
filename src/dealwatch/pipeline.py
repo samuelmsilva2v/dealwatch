@@ -63,16 +63,21 @@ class Pipeline:
         judge: Judge,
         notifier,
     ):
-        self.cfg = cfg
         self.storage = storage
         self.resolver = resolver
         self.triager = triager
         self.judge = judge
         self.notifier = notifier
+        self.apply(cfg)
+
+    def apply(self, cfg: AppConfig) -> None:
+        """Next messages use this config; the ones in progress finish with the old one."""
+        self.cfg = cfg
         self.prefilter = Prefilter(cfg.watches)
 
     async def process(self, msg: IncomingMessage) -> Outcome:
         """Never raises: one bad message must not take the service down."""
+        cfg = self.cfg  # the panel may replace self.cfg while this message awaits the model
         ctx = {"chat": msg.chat, "msg_id": msg.msg_id, "edited": msg.edited}
         key = None
         product_row = None
@@ -113,7 +118,7 @@ class Pipeline:
             if landing:
                 url = msg.urls[0]  # the post's own short link still opens the product
             # check+mark run with no await in between, so concurrent reposts can't both pass
-            if self.storage.is_duplicate(key, price_hint, self.cfg.limits.dedupe_hours):
+            if self.storage.is_duplicate(key, price_hint, cfg.limits.dedupe_hours):
                 return done(Outcome("duplicate", "skipped", "repetida nas últimas horas"))
             self.storage.mark_seen(key, price_hint)
 
@@ -121,7 +126,7 @@ class Pipeline:
             triage = await self.triager.run(msg.text, url, image, candidates)
             if not triage.is_deal:
                 return done(Outcome("triage", "not_deal", "não é uma oferta"))
-            watch = self.cfg.watch(triage.watch)
+            watch = cfg.watch(triage.watch)
             if watch is None:
                 return done(Outcome("triage", "no_match", "não corresponde a nenhum interesse"))
             triage.model = full_model_code(triage.model, msg.text)
@@ -134,20 +139,18 @@ class Pipeline:
             if not ok:
                 return done(Outcome("profile", "mismatch", why, watch=watch.name))
             if pkey and triage.price_brl is not None:
-                prev = self.storage.judged_price(
-                    watch.name, *pkey, price, self.cfg.limits.dedupe_hours
-                )
+                prev = self.storage.judged_price(watch.name, *pkey, price, cfg.limits.dedupe_hours)
                 if prev is not None and triage.price_brl > prev * (1 - PRICE_DROP):
                     why = f"mesmo produto já avaliado a {brl(prev)}"
                     return done(Outcome("duplicate", "skipped", why, watch=watch.name))
-            if limit := over_limit(self.storage, self.cfg.limits):
+            if limit := over_limit(self.storage, cfg.limits):
                 self.storage.forget(key)  # let a later repost try again when budget frees up
                 return done(Outcome("limit", "skipped", limit, watch=watch.name))
 
             if pkey and triage.price_brl is not None:  # reserved before the await: no twin judging
                 product_row = self.storage.remember_product(watch.name, *pkey, triage.price_brl)
             verdict = await self.judge.run(triage, msg.text, watch, history)
-            notify = should_notify(verdict, self.cfg.limits, watch)
+            notify = should_notify(verdict, cfg.limits, watch)
             if notify:
                 await self.notifier.send(format_deal(triage, verdict, watch))
             reason = "; ".join(verdict.reasons[:2]) + f" (confiança {verdict.confidence:.2f})"

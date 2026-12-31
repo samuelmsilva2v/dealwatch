@@ -132,7 +132,7 @@ docker compose logs -f
 ```
 
 Nos logs (JSON, um por linha) devem aparecer `Conectado ao grupo` para cada grupo e depois
-`Escutando mensagens` e, um ou dois minutos depois, `Modelo carregado na GPU`. Os containers
+`Escutando mensagens` (o painel já abre em <http://localhost:8787>) e, um ou dois minutos depois, `Modelo carregado na GPU`. Os containers
 (dealwatch, Ollama e SearXNG) reiniciam sozinhos se caírem (`restart: unless-stopped`).
 
 Para desligar tudo e liberar a GPU:
@@ -143,6 +143,30 @@ docker compose stop
 
 Um container parado com `stop` não volta sozinho; `docker compose up -d` liga de novo. Para rodar
 24h, deixe ligado e configure o Docker Desktop para abrir com o Windows e o PC para não suspender.
+
+## Painel
+
+Com o serviço no ar, abra <http://localhost:8787>.
+
+![Painel do dealwatch, com interesses, grupos e limites à esquerda e as ofertas avaliadas à direita (dados fictícios)](docs/painel.png)
+
+Dá para:
+
+- **ver as ofertas** avaliadas, com o motivo de cada decisão, o texto original e os preços de
+  referência; os filtros mostram também as repetidas e as que não tinham palavra-chave;
+- **ligar, desligar, criar, editar e excluir interesses**;
+- **adicionar e remover grupos**: ao adicionar, o painel confere se a sua conta participa dele (ele
+  nunca entra em grupos por você);
+- **mudar os limites** e **pausar/retomar**, como o `/pause` e o `/resume` do bot (pausar não libera a
+  GPU).
+
+O que você salva vale para as próximas mensagens, sem reiniciar, e é gravado no `config.yaml`. A
+gravação **remove os comentários** do arquivo, por isso cada versão anterior é copiada antes para
+`data/config-backups/`. Provider, modelos e o resto continuam só no arquivo e exigem reiniciar. Os
+segredos do `.env` nunca aparecem no painel.
+
+O painel não tem login e só abre nesta máquina (`127.0.0.1`). Não publique a porta na rede. Sem Docker,
+`PANEL_PORT` troca a porta.
 
 ## Testar sem modelo nem rede (`--dry-run`)
 
@@ -248,6 +272,13 @@ uv run ruff check .; uv run ruff format --check .; uv run pytest
 Para rodar fora do Docker: `uv run --env-file .env dealwatch login` e `uv run --env-file .env dealwatch run`.
 
 ## Decisões
+
+- **Painel dentro do serviço** (Starlette + uvicorn, HTML e JavaScript sem build): aplica a mudança na
+  memória, usa a conexão do Telegram para conferir grupos e não disputa o SQLite. Cada alteração relê o
+  `config.yaml` antes de gravar, então o que você editou à mão não se perde. Contra outros sites abertos
+  no navegador, ele confere `Host` e `Origin` e só aceita JSON.
+- **Sem grupo válido ou sem login, o serviço continua no ar** e o painel mostra o problema, em vez de o
+  Docker reiniciar sem parar.
 
 - **Python + Telethon** (como pedido). Bot API chamada direto com `httpx` (long-polling
   `getUpdates`) em vez de python-telegram-bot: um único loop asyncio e uma dependência a menos.

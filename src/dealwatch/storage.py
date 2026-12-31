@@ -75,6 +75,8 @@ def same_model(a: str, pa: float | None, b: str, pb: float | None) -> bool:
 
 # Stages that mean "the deal was actually evaluated" (shown by /last).
 EVALUATED_STAGES = ("triage", "profile", "limit", "judge", "error")
+# Panel filters that are not a judge verdict.
+RESULT_STAGES = {"discarded": ["triage", "profile"], "limit": ["limit"], "error": ["error"]}
 
 
 def _tz() -> ZoneInfo:
@@ -198,6 +200,39 @@ class Storage:
             f"SELECT * FROM evaluations WHERE stage IN ({marks}) ORDER BY id DESC LIMIT ?",
             (*EVALUATED_STAGES, n),
         ).fetchall()
+
+    def list_evaluations(
+        self,
+        watch: str = "",
+        result: str = "",
+        duplicates: bool = False,
+        prefiltered: bool = False,
+        limit: int = 100,
+    ) -> list[sqlite3.Row]:
+        """Newest first, for the panel. result: a verdict, a RESULT_STAGES key or 'notified'."""
+        stages = list(EVALUATED_STAGES)
+        stages += ["duplicate"] if duplicates else []
+        stages += ["prefilter", "paused"] if prefiltered else []
+        where, args = [], []
+        if result == "notified":
+            where.append("notified=1")
+        elif result in RESULT_STAGES:
+            stages = RESULT_STAGES[result]
+        elif result:
+            stages = ["judge"]
+            where.append("decision=?")
+            args.append(result)
+        if watch:
+            where.append("json_extract(triage_json, '$.watch')=?")
+            args.append(watch)
+        where.append(f"stage IN ({','.join('?' * len(stages))})")
+        return self.db.execute(
+            f"SELECT * FROM evaluations WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT ?",
+            (*args, *stages, limit),
+        ).fetchall()
+
+    def evaluation(self, row_id: int) -> sqlite3.Row | None:
+        return self.db.execute("SELECT * FROM evaluations WHERE id=?", (row_id,)).fetchone()
 
     # --- costs ------------------------------------------------------------------
     def log_api_call(

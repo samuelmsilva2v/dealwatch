@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import shutil
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
@@ -14,6 +16,7 @@ class Watch(BaseModel):
     """One thing the buyer is looking for. The model sees all of it; code checks price/brand."""
 
     name: str = Field(min_length=1)
+    enabled: bool = True  # off = kept in the file, ignored by the prefilter
     description: str = ""  # natural language: what counts as a match
     keywords: list[str] = Field(min_length=1)  # free local prefilter
     requirements: list[str] = []  # e.g. "55 a 65 polegadas", "HDMI 2.1"; checked by the models
@@ -92,6 +95,26 @@ def load_config(path: str | Path) -> AppConfig:
     if url := os.environ.get("SEARXNG_URL"):
         cfg.local.searxng_url = url
     return cfg
+
+
+def save_config(path: str | Path, cfg: AppConfig, backup_dir: str | Path) -> None:
+    """Writes what the panel edits (watches, groups, limits); other keys stay as in the file.
+
+    Comments are lost, so every previous version is copied to backup_dir first.
+    """
+    with open(path, encoding="utf-8") as f:
+        raw = yaml.safe_load(f) or {}
+    raw["watches"] = [w.model_dump(exclude_defaults=True) for w in cfg.watches]
+    raw["groups"] = cfg.groups
+    raw["limits"] = cfg.limits.model_dump()
+    text = yaml.safe_dump(raw, allow_unicode=True, sort_keys=False, width=1000)
+    # shortcut: backups are never pruned (a few KB each), prune if the folder ever gets big
+    os.makedirs(backup_dir, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    shutil.copyfile(path, Path(backup_dir) / f"config-{stamp}.yaml")
+    # Written in place: config.yaml is a single-file Docker mount, which cannot be renamed over
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
 
 
 def load_secrets(env: dict[str, str] | None = None) -> Secrets:
