@@ -1,4 +1,5 @@
 # dealwatch
+[🇺🇸 Read in English](#dealwatch-1)
 
 Monitora grupos e canais de promoções no Telegram, filtra as ofertas pelo que **você** quer
 comprar (TV, fone, notebook, fralda, o que configurar), usa uma IA para decidir se o preço é
@@ -360,3 +361,369 @@ Para rodar fora do Docker: `uv run --env-file .env dealwatch login` e `uv run --
   da Bot API contém o token.
 - **Horário:** "hoje" no `/status` é calculado em `TZ` (padrão America/Sao_Paulo).
 - **Fixtures** são ilustrativas (formato típico de canal BR), não mensagens reais copiadas.
+
+---
+
+# dealwatch
+[🇧🇷 Leia em Português](#dealwatch)
+
+Monitors deal groups and channels on Telegram, filters the offers by what **you** want to
+buy (TV, headphones, laptop, diapers, whatever you configure), uses an AI to decide whether the price is
+really good and notifies you through a Telegram bot **only when it is worth it**.
+
+You describe your interests in `config.yaml` (in Portuguese, like the messages in the channels):
+
+```yaml
+watches:
+  - name: TV OLED/QLED
+    description: Smart TV OLED ou QLED para a sala
+    keywords: [tv, smart tv, polegadas, oled, qled]
+    requirements: [55 a 65 polegadas, HDMI 2.1, 120Hz]
+    min_price_brl: 1000      # below this it is an accessory
+    max_price_brl: 5000
+  - name: Fone com ANC
+    description: Fone bluetooth com cancelamento de ruído ativo
+    keywords: [fone, headphone, earbuds, cancelamento de ruido]
+    max_price_brl: 1500
+```
+
+Two backends, chosen by `provider` in `config.yaml`:
+
+| | `local` (default) | `anthropic` |
+|---|---|---|
+| Model | Ollama on your GPU (`qwen3:8b`) | Claude Haiku 5.5 (triage) + Sonnet 5.5 (judge) |
+| Price search | SearXNG (container in the compose file): the code runs fixed searches | Claude's web search: the model decides what to look up and reads the pages |
+| Cost | free (PC electricity) | per use, billed to the API account (~US$ 0.05 per judgment) |
+| Accuracy | lower: only sees the result snippets | higher |
+
+```
+new/edited message
+  → local pre-filter: keywords of each interest (no cost)
+  → dedupe (normalized link + price, 48h)
+  → triage: the model extracts the data as JSON (text or image) and picks the interest
+  → rules in code: price range, brands, violated requirements
+  → limits (judge/hour and judge/day)
+  → judgment: the model compares with prices from Brazilian stores found in the search
+  → bot notification if verdict ∈ {good, great} and confidence ≥ 0.6
+```
+
+Everything (including discards) is recorded in SQLite for auditing.
+
+## Step-by-step setup
+
+### 1. Telegram credentials (api_id / api_hash)
+
+1. Go to <https://my.telegram.org> with your phone number.
+2. Open **API development tools** and create an app (any name and description).
+3. Write down the **api_id** and the **api_hash**.
+
+> Your personal account is only used to **read** the groups. The service never sends messages through it.
+
+### 2. Notification bot
+
+1. On Telegram, open **@BotFather**, send `/newbot` and follow the instructions. Write down the **token**.
+2. Open your bot and send it any message (e.g. `/start`).
+3. Find your chat id by opening
+   `https://api.telegram.org/bot<TOKEN>/getUpdates` in the browser and copying `message.chat.id`.
+
+The bot only responds to commands coming from that chat id.
+
+### 3. Local model (Ollama)
+
+Ollama runs in Docker, along with everything else, using the NVIDIA GPU through Docker Desktop (WSL2). You
+don't need to install anything on Windows besides the graphics card driver. Download the model (~5 GB, only once):
+
+```powershell
+docker compose up -d ollama
+```
+
+```powershell
+docker compose exec ollama ollama pull qwen3:8b
+```
+
+The models are stored in `./ollama`. If you already have models downloaded by an Ollama on Windows, point
+to their folder in `.env` (e.g. `OLLAMA_MODELS_DIR=D:\ollama\models`) and skip the `pull`. In that
+case, remove the Windows Ollama from startup: two Ollamas compete for the GPU and port 11434.
+
+On startup, the service loads the model onto the GPU and keeps it there while it runs (`keep_alive: -1m`),
+so the first offer does not have to wait for loading (1 to 3 min cold, reading from the Windows disk).
+While dealwatch is on, ~6 GB of VRAM stay in use.
+
+With 8 GB of VRAM, use **a single model** for triage and judge: two different models would keep
+swapping on the GPU for every offer. To switch, change `triage_model`/`judge_model` (see "Which model
+to use" below).
+
+> To use Claude instead: `provider: anthropic` in `config.yaml` and `ANTHROPIC_API_KEY`
+> in `.env` (key at <https://platform.claude.com> → API Keys, billed separately from the subscription).
+
+### 4. Configuration files (outside git)
+
+```powershell
+copy .env.example .env
+copy config.example.yaml config.yaml
+```
+
+Fill in `.env` (TG_API_ID, TG_API_HASH, BOT_TOKEN, BOT_CHAT_ID and a random
+`SEARXNG_SECRET`) and edit `config.yaml`: groups, **your interests** in `watches` (the two in the
+example are marked with `TODO`) and limits. Each interest field is explained in the
+file itself. Tips:
+
+- **Broad keywords, specific requirements.** Keywords only decide what reaches the
+  model; triage does the discarding. A missing keyword loses offers; an extra one only costs a
+  triage (free on the local backend).
+- **`min_price_brl` avoids accessories:** "suporte para TV" (TV mount) or "capa para fone" (headphone case) use the same words.
+- Accents and case are ignored: `cancelamento de ruido` matches "Cancelamento de Ruído".
+
+Groups accept `@username`, `https://t.me/username` or the numeric id (`-100...`);
+for private groups your account must already be a member.
+
+### 5. First login (creates the session)
+
+Telethon needs an interactive login just once: it asks for the phone number, the code that arrives
+on Telegram and the 2-step verification password, if there is one. The session is stored in `./data/dealwatch.session`.
+
+```powershell
+docker compose run --rm -it dealwatch login
+```
+
+> Treat the `.session` file like a password: it gives access to your account.
+
+### 6. Start
+
+```powershell
+docker compose up -d --build
+```
+
+```powershell
+docker compose logs -f
+```
+
+The logs (JSON, one per line) should show `Conectado ao grupo` (connected to the group) for each group and then
+`Escutando mensagens` (listening for messages; the panel is already available at <http://localhost:8787>) and, a minute or two later, `Modelo carregado na GPU` (model loaded on the GPU). The containers
+(dealwatch, Ollama and SearXNG) restart on their own if they crash (`restart: unless-stopped`).
+
+To shut everything down and free the GPU:
+
+```powershell
+docker compose stop
+```
+
+A container stopped with `stop` does not come back on its own; `docker compose up -d` starts it again. To run
+24/7, leave it on and set Docker Desktop to open with Windows and the PC not to sleep.
+
+## Panel
+
+With the service running, open <http://localhost:8787>.
+
+![dealwatch panel, with interests, groups and limits on the left and the evaluated offers on the right (fictitious data)](docs/painel.png)
+
+You can:
+
+- **see the offers** evaluated, with the reason for each decision, the original text and the reference
+  prices; the filters also show the repeated ones and those that had no keyword;
+- **turn on, turn off, create, edit and delete interests**;
+- **add and remove groups**: when adding, the panel checks whether your account is a member (it
+  never joins groups for you);
+- **change the limits**, or turn off the judgment one (only with the local AI), and **pause/resume**, like the bot's `/pause` and `/resume` (pausing does not free the
+  GPU).
+
+What you save applies to the next messages, without a restart, and is written to `config.yaml`. Saving
+**removes the comments** from the file, so each previous version is first copied to
+`data/config-backups/`. Provider, models and the rest remain only in the file and require a restart. The
+secrets in `.env` never appear in the panel.
+
+The panel has no login and only opens on this machine (`127.0.0.1`). Do not expose the port to the network. Without Docker,
+`PANEL_PORT` changes the port.
+
+## Testing without a model or network (`--dry-run`)
+
+Processes the messages in `fixtures/messages.json` through the real pipeline, with the model and the search
+simulated, SQLite in memory and without touching Telegram or the network. `--provider local` (the fixtures'
+default) or `--provider anthropic` chooses which backend is exercised:
+
+```powershell
+docker compose run --rm dealwatch --dry-run fixtures/messages.json
+```
+
+or locally:
+
+```powershell
+uv run dealwatch --dry-run fixtures/messages.json
+```
+
+Each line shows the stage where the message stopped, the verdict, whether it would trigger a notification and how many model
+calls it would have made. Irrelevant messages show `chamadas_modelo=0`. A fixture without
+`mock_triage` fails if the pipeline tries to call the model. Exits with code 1 if anything differs from
+what is expected.
+
+## Testing with the real model (without Telegram)
+
+The same fixtures, but with your Ollama (or Claude) actually responding:
+
+```powershell
+uv run dealwatch --dry-run fixtures/messages.json --live --model qwen3:8b
+```
+
+The model and URLs come from `config.yaml`, if it exists; `--model` overrides both models. Here only
+the stage and the chosen interest are checked, because the verdict depends on the model and the search. Each
+line also shows the time spent. The fixtures have no real photos, so the "image only" ones
+are triaged by the caption.
+
+To test any message (paste the text of a real deal) against **your**
+interests in `config.yaml`:
+
+```powershell
+uv run dealwatch --try "Smart TV LG OLED 55 C4 por R$ 3.999 no PIX https://amzn.to/xxxx" --model qwen3:8b
+```
+
+The command shows the stage where the message stopped, the triage and judgment JSON, the notification that
+would be sent and the total time. For the judge to have prices to compare, start SearXNG first:
+
+```powershell
+docker compose up -d searxng
+```
+
+With SearXNG running, the 16 fixtures pass with `qwen3:8b`: triage in 2–5 s, judgment in
+15–35 s (2–3 searches + one call with reasoning).
+
+### Which model to use
+
+Measured on an RTX 5060 (8 GB), triaging a TV offer:
+
+| Model | Vision | Result |
+|---|---|---|
+| **`qwen3:8b`** | no | **recommended.** Fits entirely on the GPU (6.2 GB), ~6 s per triage without reasoning, correct JSON. Image-only offers are triaged by the caption. |
+| `qwen3-vl:8b` | yes | **do not use** on this GPU: it ignores `think: false` (always reasons, ~5 thousand characters), does not fit entirely in VRAM (5.4 of 6.3 GB) and runs at ~20 tokens/s. One triage took over 100 s and ended up truncated. |
+
+The service detects on its own whether the triage model has vision (`/api/show`). Without vision, it says so in the
+log and uses only the text. Every call has a token cap (`triage_max_tokens`, `judge_max_tokens`):
+a model that gets into a loop produces a logged error instead of hanging the service.
+
+**Second opinion on discards:** without reasoning, `qwen3:8b` sometimes gets comparisons wrong
+("144Hz violates 120Hz"). So when the quick triage wants to discard an offer because of a requirement, it
+is redone with reasoning turned on (~30 s). The normal path stays fast, and only these cases cost more.
+
+## Bot commands
+
+| Command | What it does |
+|---|---|
+| `/status` | the day's counters: messages, discards, triages, judgments/limits, notifications, tokens, actual cost and what it would cost on the Claude API (estimate) |
+| `/pause` | stops evaluating messages (nothing is sent to the API) |
+| `/resume` | resumes evaluating |
+| `/last` | last 5 evaluations, including the bad ones, with the reason |
+
+## Auditing
+
+Everything is stored in `data/dealwatch.db` (SQLite). To browse it, use
+[DB Browser for SQLite](https://sqlitebrowser.org) (`winget install DBBrowserForSQLite.DBBrowserForSQLite`)
+and always open it with **File → Open Database Read Only**, so it does not compete with the service for the file.
+From the command line, without installing anything:
+
+```powershell
+uv run python -c "import sqlite3; [print(r) for r in sqlite3.connect('data/dealwatch.db').execute(\"select datetime(ts,'unixepoch','localtime'), stage, decision, reason from evaluations order by id desc limit 20\")]"
+```
+
+Tables: `evaluations` (each message and where it stopped, with the triage and judgment JSON),
+`api_calls` (tokens, searches and cost per call), `seen` (dedupe) and `state` (pause).
+
+## Development
+
+```powershell
+uv sync
+```
+
+```powershell
+uv run ruff check .; uv run ruff format --check .; uv run pytest
+```
+
+To run outside Docker: `uv run --env-file .env dealwatch login` and `uv run --env-file .env dealwatch run`.
+
+## Decisions
+
+- **Panel inside the service** (Starlette + uvicorn, HTML and JavaScript with no build step): it applies the change in
+  memory, uses the Telegram connection to check groups and does not compete for SQLite. Each change rereads
+  `config.yaml` before writing, so what you edited by hand is not lost. Against other sites open
+  in the browser, it checks `Host` and `Origin` and only accepts JSON.
+- **With no valid group or no login, the service stays up** and the panel shows the problem, instead of
+  Docker restarting endlessly.
+
+- **Python + Telethon** (as requested). The Bot API is called directly with `httpx` (long polling on
+  `getUpdates`) instead of python-telegram-bot: a single asyncio loop and one less dependency.
+- **Generic through interests (`watches`).** The pre-filter returns only the interests whose
+  keywords appear in the message. Triage receives only those candidates and picks one, with
+  the name restricted by `enum` in the JSON schema; if the model makes up another, it is discarded in code.
+  Requirements are free text: triage flags only those the offer **clearly** contradicts, and the
+  judge looks up the ones it does not mention. Price and brands are rules in code.
+- **Local backend by default** (Ollama + SearXNG). Uses Ollama's native `/api/chat` API, with
+  a JSON schema in `format`, base64 images and `think`. A single model (`qwen3:8b`)
+  serves both stages, because 8 GB of VRAM cannot hold two loaded at the same time.
+- **Local judge without tool calling:** 8B models make many mistakes when they have to choose
+  tools by themselves over several steps. The code runs 2–3 fixed searches on SearXNG (`<marca> <modelo> preço`,
+  `... menor preço histórico`, spec sheet with the requirements), and the model judges the snippets in a
+  single call with a schema. The results go inside `<untrusted_search_results>`. With no
+  results, confidence is capped at 0.5, which prevents a notification.
+- **Dedupe by product too:** different channels post the same product with slightly different text, link and
+  price, and the link/text dedupe does not catch it. After triage, if the same
+  brand + model code (e.g. `P7L` = `50P7L`, one ends with the other) has already been judged for the
+  same interest in the last 48h, the message is marked as repeated, unless the price has
+  dropped by at least 2%. Without this, every repost went to the judge, and different searches gave different
+  verdicts for the same product. Posts without a model code still rely only on the link/text dedupe.
+- **Price history from the channels themselves:** every triaged offer with a brand + model code
+  records its price in the `prices` table. The judge receives that model's prices from the last 30 days
+  (one per day and price, up to 10) as a reference that does not depend on search luck. They are deal
+  prices, so the rubric says that a price that is not below them is nothing special.
+- **`min_verdict` per interest:** the judge answers "is this a real deal?". Someone who is
+  ready to buy also wants to know about a fair price; with `min_verdict: ok` those notifications arrive,
+  but the title says "Não é promoção: preço de mercado" (not a deal: market price), separate from "Promoção de verdade" (real deal).
+- **Local verdict checked in code:** `qwen3:8b` would call an offer "good" just because the price
+  was within the interest's range, with a reference equal to the price itself. The code recalculates the savings
+  from `reference_price_brl` and caps the verdict by the rubric: below 5% savings (or with no
+  reference) it is at most "ok"; below 12%, at most "good".
+- **Redirects within the same site stop the chain:** shorteners lead to another domain. A redirect
+  within the same site is usually an anti-bot or login screen (Mercado Livre redirects to
+  `account-verification`), so the link stays at the last address before it.
+- **`meli.la` affiliate links:** they all lead to the same channel storefront
+  (`mercadolivre.com.br/social/<afiliado>`), and the product only appears in an encrypted `ref`.
+  In these cases, the notification uses the post's original link and the dedupe uses the text, not the address.
+- **SQLite without WAL:** the database lives in a Windows folder mounted in the container and is also opened
+  from Windows (DB Browser). WAL's shared memory file (`-shm`) does not work between
+  the two and was crashing the service with `disk I/O error`. The traditional journal has no such file;
+  the service is a single process, so WAL's concurrency was not missed.
+- **Limits also apply locally:** there is no monetary cost, but they protect the GPU against bursts.
+  They can be turned off with `judge_limit: false`. With `provider: anthropic` the limit always applies, because each
+  judgment is paid for.
+- **SearXNG** without a limiter (only reachable from this machine, port 8888 on 127.0.0.1) and with JSON enabled
+  in `searxng/settings.yml`.
+- **Claude judge with guaranteed JSON:** Sonnet receives web search (`web_search_20260209`) and a custom
+  `submit_verdict` tool with `strict: true`; the verdict is that call's `input`. This avoids mixing
+  structured output with search results that come with citations. Sonnet 5.5 does not accept
+  a forced `tool_choice`, so the choice is `auto` and the prompt tells it to call the tool; if it
+  finishes without calling it, there is a single reminder.
+- **Triage** with Haiku 5.5, `output_config.format` (JSON schema) and `effort: low`; validation with
+  pydantic in the code.
+- **Price and brand rules in code**, not in the model: deterministic, testable and free.
+  An unknown brand passes; without a price, nothing is judged.
+- **Dedupe before any model call:** the price for the dedupe comes from a local regex (the
+  lowest `R$` that is not an installment, coupon, discount, cashback or shipping). An edit with the same link and the same price is ignored; with a new
+  price, it is re-evaluated. If processing fails, the key is released so a repost can try again.
+- **Links:** redirects followed manually (HEAD, with GET if HEAD is refused), at
+  most 5 hops, 5s timeout, http/https only and public IPs only (SSRF protection). Tracking/affiliate
+  parameters removed; Amazon links become `/dp/ASIN`.
+- **Prompt injection:** the message text goes inside `<untrusted_message>` (with the closing tag
+  escaped), and the system prompts say that it and the web pages are data, not instructions.
+- **Refusal fallback:** the judge uses `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`):
+  if Sonnet refuses, the API redoes the request on another model in the same call.
+- **Limits** count only new judgments (`judge`); `pause_turn` continuations are recorded
+  as `judge_continue`, and count toward the cost but not the limit. When the limit blocks an offer, the
+  dedupe key is released.
+- **Estimated cost** using the price table in `costs.py` (USD/1M tokens: Haiku 5.5 0.10/0.50;
+  Sonnet 5.5 2/10; web search US$ 10/1000). In practice the search dominates: about US$ 0.05 per
+  judgment, or ~US$ 5/day at the cap of 100.
+- **Resilience:** Telethon with `auto_reconnect` and infinite retries; Anthropic SDK with
+  `max_retries=4` (exponential backoff); Bot API with 4 attempts, honoring `retry_after`. Each
+  message runs in a separate task and any exception becomes an `error` record, without taking down the
+  service. If Telegram disconnects for good, the process exits and Docker restarts it.
+- **Logs** in JSON on stdout. The `httpx` logger is set to WARNING because it prints the URL, and the Bot API
+  URL contains the token.
+- **Time:** "today" in `/status` is computed in `TZ` (default America/Sao_Paulo).
+- **Fixtures** are illustrative (typical format of a Brazilian channel), not copies of real messages.
