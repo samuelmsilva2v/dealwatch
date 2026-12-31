@@ -35,6 +35,7 @@ class Models(BaseModel):
 
 
 class Limits(BaseModel):
+    judge_limit: bool = True  # off = the two judge_per_* below are ignored (local only)
     judge_per_hour: int = Field(20, ge=0)
     judge_per_day: int = Field(100, ge=0)
     min_confidence: float = Field(0.6, ge=0, le=1)
@@ -71,6 +72,12 @@ class AppConfig(BaseModel):
         names = [w.name for w in self.watches]
         if len(names) != len(set(names)):
             raise ValueError("watches: nomes precisam ser únicos")
+        return self
+
+    @model_validator(mode="after")
+    def _paid_api_is_always_limited(self):
+        if self.provider == "anthropic":
+            self.limits.judge_limit = True
         return self
 
     def watch(self, name: str | None) -> Watch | None:

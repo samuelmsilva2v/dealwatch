@@ -63,6 +63,7 @@ models:
   judge: claude-sonnet-5-5
 
 limits:
+  judge_limit: true           # false = sem limite de julgamentos (só vale com provider: local)
   judge_per_hour: 20
   judge_per_day: 100
   min_confidence: 0.6

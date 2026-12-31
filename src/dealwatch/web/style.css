@@ -17,7 +17,7 @@ small { color: var(--muted); font-size: 12px; font-weight: 400; }
 button, input, select, textarea { font: inherit; color: var(--text); border-radius: 4px; }
 button { min-height: 32px; padding: 4px 12px; background: var(--panel); border: 1px solid var(--control); cursor: pointer; }
 button:hover { background: var(--raised); }
-button:disabled { opacity: .6; cursor: default; }
+button:disabled, input:disabled { opacity: .6; cursor: default; }
 input, select, textarea { width: 100%; font-weight: 400; min-height: 32px; padding: 5px 10px; background: var(--bg); border: 1px solid var(--control); }
 textarea { resize: vertical; }
 input[type=checkbox] { width: 16px; min-height: 16px; height: 16px; margin: 0; accent-color: var(--good); }
@@ -56,6 +56,7 @@ main .heading { margin-bottom: 12px; }
 .switch:checked::after { left: 18px; background: #06210f; }
 .inline { display: flex; gap: 8px; }
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 12px; }
+.fields .wide { grid-column: 1 / -1; }
 .fields button { justify-self: start; grid-column: 1 / -1; }
 .fields label { font-size: 13px; }
 

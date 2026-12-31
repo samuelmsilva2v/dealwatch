@@ -124,3 +124,4 @@ def test_over_limit():
         )
     assert "hora" in over_limit(st, lim)
     assert over_limit(st, Limits(judge_per_hour=10, judge_per_day=2)).endswith("dia atingido")
+    assert over_limit(st, Limits(judge_limit=False, judge_per_hour=0, judge_per_day=0)) is None

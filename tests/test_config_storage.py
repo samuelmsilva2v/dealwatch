@@ -90,3 +90,14 @@ def test_pause_state():
     assert st.is_paused()
     st.set_paused(False)
     assert not st.is_paused()
+
+
+def test_judge_limit_can_only_be_turned_off_with_the_local_model():
+    from dealwatch.config import AppConfig
+    from dealwatch.notifier import format_status
+
+    raw = {"watches": [{"name": "TV", "keywords": ["tv"]}], "limits": {"judge_limit": False}}
+    local = AppConfig.model_validate(raw)
+    assert not local.limits.judge_limit and "sem limite" in format_status(Storage(), local.limits)
+    paid = AppConfig.model_validate({**raw, "provider": "anthropic"})
+    assert paid.limits.judge_limit and "0/100 hoje" in format_status(Storage(), paid.limits)

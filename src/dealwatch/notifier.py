@@ -75,7 +75,9 @@ def format_status(storage: Storage, limits: Limits, models: Models | None = None
             f"Sem interesse correspondente: {s.get('triage', 0)}",
             f"Fora das regras (preço, marca, requisitos): {s.get('profile', 0)}",
             f"Julgadas: {judge_day}/{limits.judge_per_day} hoje, "
-            f"{judge_hour}/{limits.judge_per_hour} na última hora",
+            f"{judge_hour}/{limits.judge_per_hour} na última hora"
+            if limits.judge_limit
+            else f"Julgadas: {judge_day} hoje, {judge_hour} na última hora (sem limite)",
             f"Barradas por limite: {s.get('limit', 0)}",
             f"Avisos enviados: {c['notified']}",
             f"Erros: {s.get('error', 0)}",

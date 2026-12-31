@@ -40,6 +40,8 @@
       <section aria-labelledby="h-limits">
         <h2 id="h-limits">Limites</h2>
         <form id="limits-form" class="box fields">
+          <label class="check wide"><input name="judge_limit" type="checkbox"> Limitar julgamentos da IA</label>
+          <p id="paid-note" class="sub wide" hidden>Sempre ligado com a API da Claude, que é paga.</p>
           <label>Julgamentos por hora
             <input name="judge_per_hour" type="number" min="0" step="1" required></label>
           <label>Julgamentos por dia

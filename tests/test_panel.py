@@ -159,6 +159,7 @@ async def test_hand_edits_are_kept_and_broken_file_is_not_overwritten(env):
     by_hand = CONFIG.replace("max_price_brl: 5000", "max_price_brl: 7000")
     env.path.write_text(by_hand, encoding="utf-8")
     limits = {"judge_per_hour": 5, "judge_per_day": 50, "min_confidence": 0.7, "dedupe_hours": 24}
+    limits["judge_limit"] = False
     assert (await env.http.put("/api/limits", json=limits)).status_code == 200
     assert env.pipeline.cfg.watches[0].max_price_brl == 7000
     assert saved(env)["watches"][0]["max_price_brl"] == 7000 and saved(env)["limits"] == limits

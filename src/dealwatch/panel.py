@@ -162,6 +162,7 @@ class Panel:
                 for g in cfg.groups
             ],
             "limits": cfg.limits.model_dump(),
+            "paid": cfg.provider == "anthropic",
         }
 
     async def state(self, request: Request) -> JSONResponse:
@@ -246,6 +247,7 @@ class Panel:
                 ) from e
             try:
                 change(cfg)
+                cfg.provider = self.pipeline.cfg.provider  # validate for the one running
                 cfg = AppConfig.model_validate(cfg.model_dump())
             except ValidationError as e:
                 raise HTTPException(400, invalid(e)) from e

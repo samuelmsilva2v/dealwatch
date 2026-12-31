@@ -158,6 +158,8 @@ def should_notify(v: Verdict, limits: Limits, watch: Watch) -> bool:
 
 
 def over_limit(storage: Storage, limits: Limits) -> str | None:
+    if not limits.judge_limit:
+        return None
     if storage.judge_calls_since(3600) >= limits.judge_per_hour:
         return f"limite de {limits.judge_per_hour} julgamentos/hora atingido"
     if storage.judge_calls_today() >= limits.judge_per_day:

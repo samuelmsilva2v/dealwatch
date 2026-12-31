@@ -109,8 +109,8 @@ function render(next) {
     const items = [
       ["Mensagens hoje", count(day.messages)],
       ["Avaliadas", count(day.evaluated)],
-      ["Julgadas hoje", `${day.judged}/${limits.judge_per_day}`],
-      ["Na última hora", `${day.judged_hour}/${limits.judge_per_hour}`],
+      ["Julgadas hoje", limits.judge_limit ? `${day.judged}/${limits.judge_per_day}` : count(day.judged)],
+      ["Na última hora", limits.judge_limit ? `${day.judged_hour}/${limits.judge_per_hour}` : count(day.judged_hour)],
       ["Avisos", count(day.notified)],
     ];
     if (day.errors) items.push(["Erros", count(day.errors)]);
@@ -120,8 +120,18 @@ function render(next) {
   if (changed("watches", state.watches)) renderWatches();
   if (changed("groups", state.groups)) renderGroups();
   if (changed("limits", limits)) {
-    for (const [name, value] of Object.entries(limits)) $("limits-form").elements[name].value = value;
+    const f = $("limits-form").elements;
+    for (const [name, value] of Object.entries(limits)) f[name].value = value;
+    f.judge_limit.checked = limits.judge_limit;
+    f.judge_limit.disabled = state.paid;
+    $("paid-note").hidden = !state.paid;
+    lockLimits();
   }
+}
+
+function lockLimits() {
+  const f = $("limits-form").elements;
+  f.judge_per_hour.disabled = f.judge_per_day.disabled = !f.judge_limit.checked;
 }
 
 function renderWatches() {
@@ -336,10 +346,13 @@ $("group-form").onsubmit = async (e) => {
 };
 $("limits-form").onsubmit = async (e) => {
   e.preventDefault();
-  const body = Object.fromEntries([...new FormData(e.currentTarget)].map(([k, v]) => [k, Number(v)]));
+  const f = e.currentTarget.elements; // not FormData: it skips the disabled fields
+  const body = Object.fromEntries(Object.keys(state.limits).map((k) =>
+    [k, k === "judge_limit" ? f[k].checked : Number(f[k].value)]));
   const error = await send("/api/limits", "PUT", body, "Limites salvos", e.submitter);
   if (error) toast(error, true);
 };
+$("limits-form").elements.judge_limit.onchange = lockLimits;
 $("filters").onsubmit = (e) => e.preventDefault();
 $("filters").onchange = () => {
   limit = PAGE;

@@ -157,7 +157,7 @@ Dá para:
 - **ligar, desligar, criar, editar e excluir interesses**;
 - **adicionar e remover grupos**: ao adicionar, o painel confere se a sua conta participa dele (ele
   nunca entra em grupos por você);
-- **mudar os limites** e **pausar/retomar**, como o `/pause` e o `/resume` do bot (pausar não libera a
+- **mudar os limites**, ou desligar o de julgamentos (só com a IA local), e **pausar/retomar**, como o `/pause` e o `/resume` do bot (pausar não libera a
   GPU).
 
 O que você salva vale para as próximas mensagens, sem reiniciar, e é gravado no `config.yaml`. A
@@ -323,6 +323,8 @@ Para rodar fora do Docker: `uv run --env-file .env dealwatch login` e `uv run --
   os dois e derrubava o serviço com `disk I/O error`. O journal tradicional não tem esse arquivo;
   o serviço é um processo só, então a concorrência do WAL não fazia falta.
 - **Limites valem também no local:** não há custo em dinheiro, mas eles protegem a GPU contra rajadas.
+  Dá para desligar com `judge_limit: false`. Com `provider: anthropic` o limite vale sempre, porque cada
+  julgamento é pago.
 - **SearXNG** sem limiter (só acessível desta máquina, porta 8888 em 127.0.0.1) e com JSON ligado
   em `searxng/settings.yml`.
 - **Juiz Claude com JSON garantido:** o Sonnet recebe a busca web (`web_search_20260209`) e uma ferramenta
